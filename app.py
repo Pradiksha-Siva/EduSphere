@@ -3,7 +3,7 @@ import uuid
 from werkzeug.utils import secure_filename
 from flask import send_from_directory
 from dotenv import load_dotenv
-load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 from io import BytesIO
 from flask import send_file
 from openpyxl import Workbook
