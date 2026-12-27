@@ -9,6 +9,12 @@ class Assignment(db.Model):
         primary_key=True
     )
 
+    # Incomplete legacy targets are never visible to students.
+    academic_year = db.Column(db.Integer)
+    semester = db.Column(db.Integer)
+    section = db.Column(db.String(10))
+    batch = db.Column(db.String(20))
+
     subject_id = db.Column(
         db.Integer,
         db.ForeignKey("subject.subject_id")

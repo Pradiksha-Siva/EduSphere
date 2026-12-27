@@ -29,6 +29,10 @@ const roleConfig = {
                 label: "Dashboard"
             },
             {
+                id: "std-profile",
+                label: "My Profile"
+            },
+            {
                 id: "std-notes",
                 label: "Notes"
             },
@@ -441,6 +445,8 @@ function loadView(
             viewId,
             USER_DEPARTMENT
         );
+    if (viewId === "std-profile") loadOwnProfile();
+    if (viewId === "admin-dashboard") initDirectory();
     if (viewId === "std-voice") {
         initStudentVoice();
     }
@@ -469,18 +475,56 @@ if (viewId === "std-documents") {
         });
     }
 
-            if (form) {
-            form.addEventListener("submit", async function (event) {
-                // Your existing upload code stays here
-            });
-        }
+    if (form) {
+        form.addEventListener("submit", function (event) {
+            event.preventDefault();
 
-        // ADD THIS LINE HERE
+            const button = form.querySelector('button[type="submit"]');
+            if (button.disabled) return;
+
+            const formData = new FormData(form);
+            const request = new XMLHttpRequest();
+            request.open("POST", "/api/documents");
+            request.responseType = "json";
+
+            request.upload.onprogress = function (event) {
+                if (event.lengthComputable && event.total) {
+                    const percent = Math.floor(event.loaded * 100 / event.total);
+                    message.textContent = percent === 100
+                        ? "Saving document..."
+                        : "Uploading document: " + percent + "%";
+                }
+            };
+
+            request.onloadend = function () {
+                button.disabled = false;
+                const result = request.response;
+                if (request.status !== 201 || !result) {
+                    message.textContent = result?.error || "Upload failed. Please try again.";
+                    return;
+                }
+
+                message.textContent = result.message || "Document uploaded successfully.";
+                form.reset();
+                fileName.textContent = "No file selected";
+                loadStudentDocuments();
+            };
+
+            button.disabled = true;
+            message.textContent = "Uploading document...";
+            request.send(formData);
+        });
+    }
+
         loadStudentDocuments();
     }
 
     if (viewId === "std-dashboard") {
         loadTimetable();
+        loadStudentSummary();
+    }
+    if (viewId === "std-announcements") {
+        loadNotices();
     }
 
     /*
@@ -573,6 +617,7 @@ if (viewId === "faculty-student-voice") {
     initFacultyStudentVoice();
 }
     if (viewId === "faculty-assignments") {
+    initAssignmentCreation();
     loadAssignmentSubjects();
     loadFacultyAssignments();
     loadFacultySubmissionFilters();
@@ -1271,6 +1316,40 @@ document.addEventListener("click", function (event) {
 
 
 
+function loadStudentSummary() {
+    const title = viewContainer.querySelector(".dashboard-alert-title");
+    const attendance = viewContainer.querySelector(".dashboard-summary-card .value");
+    const due = viewContainer.querySelector(".dashboard-due-grid");
+
+    async function update(path, element, render) {
+        try {
+            const response = await fetch(path);
+            if (!response.ok) throw new Error("Request failed");
+            render(await response.json());
+        } catch {
+            element.textContent = "Unable to load data.";
+        }
+    }
+
+    update("/api/notices", title, notices => {
+        title.textContent = notices[0]?.title || "No active announcements";
+    });
+    update("/api/attendance", attendance, data => {
+        attendance.textContent = data.overall.total ? data.overall.percentage + "%" : "No records";
+    });
+    update("/api/assignments", due, assignments => {
+        const today = new Date().setHours(0, 0, 0, 0);
+        const upcoming = assignments.filter(item => item.due_date && Date.parse(item.due_date) >= today);
+        due.textContent = upcoming.length ? "" : "No upcoming deadlines.";
+        for (const item of upcoming) {
+            const card = document.createElement("div");
+            card.className = "card item-card";
+            card.textContent = item.title + " · Due " + item.due_date;
+            due.appendChild(card);
+        }
+    });
+}
+
 function renderTemplate(
     viewId,
     dept
@@ -1280,6 +1359,9 @@ function renderTemplate(
        STUDENT DASHBOARD
        ===================================================== */
 
+    if (viewId === "std-profile") {
+        return '<section id="studentProfile" class="card" aria-live="polite">Loading profile...</section>';
+    }
     if (viewId === "std-dashboard") {
 
         return `
@@ -1315,12 +1397,12 @@ function renderTemplate(
 
 
                     <div class="dashboard-alert-title">
-                        Mid-Semester Examination Timetable Released
+                        Loading announcements...
                     </div>
 
 
                     <div class="dashboard-alert-meta">
-                        ${dept} · Open Announcements to view the full details
+                        ${escapeHTML(dept)} · Open Announcements to view the full details
                     </div>
 
                 </div>
@@ -1352,7 +1434,7 @@ function renderTemplate(
 
 
                         <div class="value">
-                            88%
+                            Loading...
                         </div>
 
                     </div>
@@ -1377,7 +1459,7 @@ function renderTemplate(
 
 
                         <div class="value">
-                            8.4
+                            Unavailable
                         </div>
 
                     </div>
@@ -1435,36 +1517,7 @@ function renderTemplate(
             </div>
 
 
-            <div class="grid dashboard-due-grid">
-
-
-                <div class="card item-card">
-
-                    <h4>
-                        SQL Queries Practice
-                    </h4>
-
-                    <div class="meta">
-                        Database Systems · Due 25 Oct
-                    </div>
-
-                </div>
-
-
-                <div class="card item-card">
-
-                    <h4>
-                        Web Prototype
-                    </h4>
-
-                    <div class="meta">
-                        Web Development · Due 28 Oct
-                    </div>
-
-                </div>
-
-
-            </div>
+            <div class="grid dashboard-due-grid">Loading assignments...</div>
 
         `;
     }
@@ -1475,54 +1528,7 @@ function renderTemplate(
        ===================================================== */
 
     if (viewId === "std-announcements") {
-
-        return `
-
-            <div class="grid">
-
-
-                <div class="card item-card">
-
-                    <h4>
-                        Mid-Semester Examination Timetable Released
-                    </h4>
-
-                    <div class="meta">
-                        ${dept} · Important
-                    </div>
-
-                </div>
-
-
-                <div class="card item-card">
-
-                    <h4>
-                        Fee Payment Deadline Extended
-                    </h4>
-
-                    <div class="meta">
-                        Institution-wide
-                    </div>
-
-                </div>
-
-
-                <div class="card item-card">
-
-                    <h4>
-                        ${dept} Lab Reallocation
-                    </h4>
-
-                    <div class="meta">
-                        ${dept} only
-                    </div>
-
-                </div>
-
-
-            </div>
-
-        `;
+        return '<div id="noticesList" aria-live="polite"></div>';
     }
 
 
@@ -1615,7 +1621,6 @@ function renderTemplate(
                             <option value="">Select type</option>
                             <option value="Identity proof">Identity proof</option>
                             <option value="Academic record">Academic record</option>
-                            <option value="Address proof">Address proof</option>
                             <option value="Address proof">Address proof</option>
                             <option value="Other">Other</option>
                         </select>
@@ -2268,43 +2273,15 @@ if (viewId === "faculty-assignments") {
                 </div>
 
                 <div style="margin-bottom:15px;">
-                    <label for="assignmentYear">Academic Year</label>
-                    <select id="assignmentYear" name="academic_year" required>
-                        <option value="">Select year</option>
-                        <option value="1">Year 1</option>
-                        <option value="2">Year 2</option>
-                        <option value="3">Year 3</option>
-                        <option value="4">Year 4</option>
+                    <label for="assignmentClass">Assigned class</label>
+                    <select id="assignmentClass" required>
+                        <option value="">Select a subject first</option>
                     </select>
                 </div>
-
                 <div style="margin-bottom:15px;">
-                    <label for="assignmentSemester">Semester</label>
-                    <select id="assignmentSemester" name="semester" required>
-                        <option value="">Select semester</option>
-                        <option value="1">Semester 1</option>
-                        <option value="2">Semester 2</option>
-                        <option value="3">Semester 3</option>
-                        <option value="4">Semester 4</option>
-                        <option value="5">Semester 5</option>
-                        <option value="6">Semester 6</option>
-                        <option value="7">Semester 7</option>
-                        <option value="8">Semester 8</option>
-                    </select>
+                    <label for="assignmentDescription">Description</label>
+                    <textarea id="assignmentDescription" name="description" required></textarea>
                 </div>
-
-                <div style="margin-bottom:15px;">
-                    <label for="assignmentSection">Section</label>
-                    <select id="assignmentSection" name="section" required>
-                        <option value="">Select section</option>
-                        <option value="A">Section A</option>
-                        <option value="B">Section B</option>
-                        <option value="C">Section C</option>
-                        <option value="D">Section D</option>
-                        <option value="E">Section E</option>
-                    </select>
-                </div>
-
                 <div style="margin-bottom:15px;">
                     <label for="assignmentDueDate">Due Date</label>
                     <input
@@ -2602,11 +2579,14 @@ if (viewId === "faculty-all-subject-marks") {
             </div>
 
 
-            <div class="empty-state">
-
-                Admin dashboard content.
-
-            </div>
+            <section id="directory" class="card">
+                <h4>Account directory</h4>
+                <button class="btn btn-outline" data-directory="students">Students</button>
+                <button class="btn btn-outline" data-directory="staff">Staff</button>
+                <button class="btn btn-outline" data-directory="departments">Departments</button>
+                <div id="directoryDetail"></div>
+                <div id="directoryList"></div>
+            </section>
 
         `;
     }
@@ -2998,11 +2978,6 @@ loadView(
     null
 );
 
-function seal(status) {
-  const map = { approved: 'Approved', pending: 'Pending', rejected: 'Rejected' };
-  return `<span class="seal seal-${status}">${map[status]}</span>`;
-}
-
 async function loadStudentNotes() {
 
     const container = document.getElementById("notesContainer");
@@ -3045,13 +3020,11 @@ async function loadStudentNotes() {
 
                     <div class="card item-card">
 
-                        ${seal('approved')}
-
-                        <h4>${note.title}</h4>
+                        <h4>${escapeHTML(note.title)}</h4>
 
                         <div class="meta">
-                            ${note.subject_name}
-                            -+ ${note.subject_code}
+                            ${escapeHTML(note.subject_name)}
+                            -+ ${escapeHTML(note.subject_code)}
                             -+ Semester ${note.semester}
                         </div>
 
@@ -3060,15 +3033,15 @@ async function loadStudentNotes() {
                             font-size:13px;
                             margin-top:10px;
                         ">
-                            ${note.description || ""}
+                            ${escapeHTML(note.description || "")}
                         </p>
 
                         ${
-                            note.file_url
+                            /^(https?:\/\/|\/[^/])/i.test(note.file_url || "")
                             ? `
                                 <div style="margin-top:12px;">
                                     <a
-                                        href="${note.file_url}"
+                                        href="${escapeHTML(note.file_url)}"
                                         target="_blank"
                                         class="btn btn-outline"
                                     >
@@ -3076,7 +3049,7 @@ async function loadStudentNotes() {
                                     </a>
                                 </div>
                             `
-                            : ""
+                            : "Note download unavailable."
                         }
 
                         <div style="
@@ -3134,10 +3107,10 @@ async function loadStudentDocuments() {
         
 container.innerHTML = documents.map(doc => `
     <div class="card" style="padding:16px;margin-bottom:12px;">
-        <h4>${doc.document_name}</h4>
-        <p>Type: ${doc.document_type}</p>
-        <p>File: ${doc.original_filename}</p>
-        <p>Status: ${doc.status}</p>
+        <h4>${escapeHTML(doc.document_name)}</h4>
+        <p>Type: ${escapeHTML(doc.document_type)}</p>
+        <p>File: ${escapeHTML(doc.original_filename)}</p>
+        <p>Status: ${escapeHTML(doc.status)}</p>
         <p>Uploaded: ${doc.uploaded_at}</p>
 
         <a
@@ -3356,7 +3329,6 @@ async function loadStudentAssignments() {
         const data =
             await response.json();
 
-        console.log("Assignments received:", data);
 
         if (!response.ok) {
 
@@ -3387,13 +3359,11 @@ async function loadStudentAssignments() {
 
                     <div class="card item-card">
 
-                        ${seal('approved')}
-
-                        <h4>${assignment.title}</h4>
+                        <h4>${escapeHTML(assignment.title)}</h4>
 
                         <div class="meta">
-                            ${assignment.subject_name}
-                            -+ ${assignment.subject_code}
+                            ${escapeHTML(assignment.subject_name)}
+                            -+ ${escapeHTML(assignment.subject_code)}
                             -+ Semester ${assignment.semester}
                         </div>
 
@@ -3402,7 +3372,7 @@ async function loadStudentAssignments() {
                             font-size:13px;
                             margin-top:10px;
                         ">
-                            ${assignment.description || ""}
+                            ${escapeHTML(assignment.description || "")}
                         </p>
 
                         <div style="
@@ -3496,7 +3466,6 @@ async function loadStudentAttendance() {
         const data =
             await response.json();
 
-        console.log("Attendance received:", data);
 
         if (!response.ok) {
 
@@ -3570,11 +3539,11 @@ async function loadStudentAttendance() {
                     <tr>
 
                         <td>
-                            ${subject.subject_name}
+                            ${escapeHTML(subject.subject_name)}
                         </td>
 
                         <td>
-                            ${subject.subject_code}
+                            ${escapeHTML(subject.subject_code)}
                         </td>
 
                         <td>
@@ -3669,8 +3638,6 @@ async function loadStudentMarks() {
         const response = await fetch("/api/student/marks");
         const marks = await response.json();
 
-        console.log("Student marks API status:", response.status);
-        console.log("Student marks API data:", marks);
        if (!response.ok) {
             throw new Error(
                 marks.error || "Unable to load marks."
@@ -3755,6 +3722,7 @@ async function loadFacultySubjects() {
         subjects.forEach(subject => {
             const option = document.createElement("option");
             option.value = subject.subject_id;
+            option.dataset.semester = subject.semester ?? "";
             option.textContent =
                 `${subject.subject_code} - ${subject.subject_name} (Semester ${subject.semester ?? "N/A"})`;
 
@@ -3865,8 +3833,8 @@ async function loadFacultyAssignments() {
 
         container.innerHTML = `
             <div class="card" style="padding:16px;margin-bottom:12px;">
-                <h4>${assignment.title}</h4>
-                <p>Subject: ${assignment.subject_name || "N/A"}</p>
+                <h4>${escapeHTML(assignment.title)}</h4>
+                <p>Subject: ${escapeHTML(assignment.subject_name || "N/A")}</p>
                 <p>Due date: ${assignment.due_date || "N/A"}</p>
                 ${
                     assignment.file_url
@@ -4009,7 +3977,7 @@ async function loadFacultySubmissionFilters() {
             <option value="">Select Subject</option>
             ${data.subjects.map(subject =>
                 `<option value="${subject.subject_id}">
-                    ${subject.subject_name}
+                    ${escapeHTML(subject.subject_name)}
                 </option>`
             ).join("")}
         `;
@@ -4058,7 +4026,7 @@ async function loadFacultyFilterAssignments() {
             <option value="">Select Assignment</option>
             ${assignments.map(item => `
                 <option value="${item.assignment_id}">
-                    ${item.title}
+                    ${escapeHTML(item.title)}
                 </option>
             `).join("")}
         `;
@@ -4134,6 +4102,7 @@ async function chooseAssignmentFile(assignmentId) {
                 "Assignment submitted successfully.";
 
             fileInput.value = "";
+            await loadMySubmissions();
 
         } catch (error) {
             console.error("Submission error:", error);
@@ -4185,9 +4154,12 @@ async function loadFacultyMarksStudents() {
     loadingCell.textContent = "Loading students and saved marks...";
 
     try {
+        const semester = subjectSelect.selectedOptions[0].dataset.semester;
+        if (!semester) throw new Error("The selected subject has no semester.");
         const params = new URLSearchParams({
             subject_id: subjectId,
             academic_year: academicYear,
+            semester,
             section: section
         });
 
@@ -4204,6 +4176,7 @@ async function loadFacultyMarksStudents() {
         }
 
         const marksParams = new URLSearchParams({
+            semester,
             subject_id: subjectId,
             academic_year: academicYear,
             section: section,
@@ -4378,10 +4351,10 @@ async function loadMySubmissions() {
 
         container.innerHTML = submissions.map(item => `
     <div class="card" style="padding:16px;margin-bottom:12px;">
-        <h4>${item.assignment_title}</h4>
+        <h4>${escapeHTML(item.assignment_title)}</h4>
 
         <p style="margin-top:8px;">
-            File: ${item.original_filename}
+            File: ${escapeHTML(item.original_filename)}
         </p>
 
         <p>
@@ -4389,7 +4362,7 @@ async function loadMySubmissions() {
         </p>
 
         <p>
-            Status: ${item.status}
+            Status: ${escapeHTML(item.status)}
         </p>
 
         
@@ -4490,6 +4463,7 @@ document.addEventListener("submit", async function (event) {
 
     const payload = {
         subject_id: Number(subjectId),
+        semester: Number(document.getElementById("marksSubject").selectedOptions[0].dataset.semester),
         academic_year: Number(academicYear),
         section,
         exam_type: examType,
@@ -4528,6 +4502,7 @@ document.addEventListener("submit", async function (event) {
                 },
                 body: JSON.stringify({
                     subject_id: Number(subjectId),
+                    semester: payload.semester,
                     academic_year: Number(academicYear),
                     section,
                     exam_type: examType
@@ -4573,8 +4548,19 @@ function initFacultyAttendance() {
 
     // Set today's date by default
     if (attendanceDate) {
-        attendanceDate.value = new Date().toISOString().split("T")[0];
+        const today = new Date();
+        today.setMinutes(today.getMinutes() - today.getTimezoneOffset());
+        attendanceDate.value = today.toISOString().split("T")[0];
     }
+
+    function clearRoster() {
+        document.getElementById("facultyAttendanceContainer").textContent =
+            "Load students for the selected date and subject.";
+        document.getElementById("facultyAttendanceMessage").textContent = "";
+    }
+
+    attendanceDate.addEventListener("change", clearRoster);
+    document.getElementById("attendanceSubject").addEventListener("change", clearRoster);
 
     // Show the relevant attendance options
     attendanceType.addEventListener("change", function () {
@@ -4631,7 +4617,7 @@ async function loadAdvisorClass() {
 
         info.textContent = classes
             .map(item =>
-                `Year ${item.academic_year}, Section ${item.section}`
+                `Batch ${item.batch}, Year ${item.academic_year}, Section ${item.section}`
             )
             .join(", ");
 
@@ -4692,7 +4678,9 @@ async function loadOverallAttendanceStudents() {
         return;
     }
 
-    container.innerHTML = "<p>Loading students...</p>";
+    const loading = document.createElement("p");
+    loading.textContent = "Loading students...";
+    container.replaceChildren(loading);
     message.textContent = "";
 
     try {
@@ -4700,11 +4688,14 @@ async function loadOverallAttendanceStudents() {
             `/api/faculty/attendance/students?date=${encodeURIComponent(date)}`
         );
 
-        if (!response.ok) {
-            throw new Error("Failed to load students.");
-        }
-
         const students = await response.json();
+        // A new request or a changed filter replaces this loading indicator.
+        if (!container.contains(loading)) return;
+        if (!response.ok) {
+            message.textContent = students.error || "Failed to load students.";
+            container.textContent = "";
+            return;
+        }
 
         if (!students.length) {
             container.innerHTML = "<p>No students found for your assigned class.</p>";
@@ -4730,14 +4721,17 @@ async function loadOverallAttendanceStudents() {
                     <tr>
                         <th>Register Number</th>
                         <th>Student Name</th>
+                        <th>Batch / Year / Section</th>
                         <th>Attendance Status</th>
                     </tr>
                 </thead>
                 <tbody>
                     ${students.map(student => `
                         <tr>
-                            <td>${student.register_no}</td>
-                            <td>${student.student_name}</td>
+                            <td>${escapeHTML(student.register_no)}</td>
+                            <td><button type="button" class="btn btn-outline"
+                                data-profile-id="${Number(student.student_id)}">${escapeHTML(student.student_name)}</button></td>
+                            <td>${escapeHTML(student.batch)} / ${student.academic_year} / ${escapeHTML(student.section)}</td>
                             <td>
                                 <select
                                     class="overall-attendance-status"
@@ -4776,59 +4770,10 @@ searchInput.addEventListener("input", function () {
             : "none";
     });
 });
-        document.getElementById("saveOverallAttendance")
-    .addEventListener("click", async function () {
-        const records = Array.from(
-            container.querySelectorAll(".overall-attendance-status")
-        ).map(select => ({
-            student_id: Number(select.dataset.studentId),
-            status: select.value
-        }));
-
-        if (records.length === 0) {
-            message.textContent = "No attendance records to save.";
-            return;
-        }
-
-        this.disabled = true;
-        message.textContent = "Saving attendance...";
-
-        try {
-            const response = await fetch(
-                "/api/faculty/attendance/overall",
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        attendance_date: date,
-                        records: records
-                    })
-                }
-            );
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                throw new Error(
-                    result.error || "Failed to save attendance."
-                );
-            }
-
-            message.textContent =
-                `${result.message} (${result.saved_count} students)`;
-
-        } catch (error) {
-            console.error("Error saving overall attendance:", error);
-            message.textContent = error.message;
-        } finally {
-            this.disabled = false;
-        }
-    });
+        bindAttendanceSave(container, message, date);
 
     } catch (error) {
-        console.error("Error loading overall attendance:", error);
+        if (!container.contains(loading)) return;
         container.innerHTML = "<p>Unable to load students.</p>";
     }
 }
@@ -4848,7 +4793,9 @@ async function loadSubjectAttendanceStudents() {
         return;
     }
 
-    container.innerHTML = "<p>Loading students...</p>";
+    const loading = document.createElement("p");
+    loading.textContent = "Loading students...";
+    container.replaceChildren(loading);
     message.textContent = "";
 
     try {
@@ -4861,11 +4808,14 @@ async function loadSubjectAttendanceStudents() {
             `/api/faculty/attendance/students?${params.toString()}`
         );
 
-        if (!response.ok) {
-            throw new Error("Failed to load students.");
-        }
-
         const students = await response.json();
+        // A new request or a changed filter replaces this loading indicator.
+        if (!container.contains(loading)) return;
+        if (!response.ok) {
+            message.textContent = students.error || "Failed to load students.";
+            container.textContent = "";
+            return;
+        }
 
         if (!students.length) {
             container.innerHTML = "<p>No students found for this subject.</p>";
@@ -4881,14 +4831,17 @@ async function loadSubjectAttendanceStudents() {
                     <tr>
                         <th>Register Number</th>
                         <th>Student Name</th>
+                        <th>Batch / Year / Section</th>
                         <th>Attendance Status</th>
                     </tr>
                 </thead>
                 <tbody>
                     ${students.map(student => `
                         <tr>
-                            <td>${student.register_no}</td>
-                            <td>${student.student_name}</td>
+                            <td>${escapeHTML(student.register_no)}</td>
+                            <td><button type="button" class="btn btn-outline"
+                                data-profile-id="${Number(student.student_id)}">${escapeHTML(student.student_name)}</button></td>
+                            <td>${escapeHTML(student.batch)} / ${student.academic_year} / ${escapeHTML(student.section)}</td>
                             <td>
                                 <select
                                     class="subject-attendance-status"
@@ -4912,12 +4865,59 @@ async function loadSubjectAttendanceStudents() {
                 Save Subject Attendance
             </button>
         `;
+        bindAttendanceSave(container, message, date, Number(subjectId));
 
     } catch (error) {
-        console.error("Error loading subject attendance:", error);
+        if (!container.contains(loading)) return;
         container.innerHTML = "<p>Unable to load students.</p>";
     }
 }
+
+function bindAttendanceSave(container, message, date, subjectId = null) {
+    const mode = subjectId === null ? "overall" : "subject";
+    const button = container.querySelector(
+        subjectId === null ? "#saveOverallAttendance" : "#saveSubjectAttendance"
+    );
+    button.addEventListener("click", async function () {
+        const records = Array.from(
+            container.querySelectorAll(`.${mode}-attendance-status`)
+        ).map(select => ({
+            student_id: Number(select.dataset.studentId),
+            status: select.value
+        }));
+
+        if (!records.length) {
+            message.textContent = "No attendance records to save.";
+            return;
+        }
+
+        button.disabled = true;
+        message.textContent = "Saving attendance...";
+        const payload = { attendance_date: date, records };
+        if (subjectId !== null) {
+            payload.subject_id = subjectId;
+        }
+
+        try {
+            const response = await fetch(`/api/faculty/attendance/${mode}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (!container.contains(button)) return;
+            if (!response.ok) {
+                throw new Error(result.error || "Failed to save attendance.");
+            }
+            message.textContent = `${result.message} (${result.saved_count} students)`;
+        } catch (error) {
+            if (!container.contains(button)) return;
+            message.textContent = error.message;
+            button.disabled = false;
+        }
+    });
+}
+
 document.addEventListener("submit", async function (event) {
     if (event.target.id !== "leaveApplicationForm") return;
 
@@ -4950,7 +4950,6 @@ document.addEventListener("submit", async function (event) {
             credentials: "same-origin",
             body: formData
         });
-        console.log("Leave history response:", response.status);
 
         const result = await response.json();
 
@@ -4995,7 +4994,6 @@ async function initAllSubjectMarks() {
 
     const examType = activeExam?.dataset.exam || "First Internal";
 
-    const batch = "2025-2029";
 
     const semesterMap = {
         1: [1, 2],
@@ -5031,8 +5029,15 @@ async function initAllSubjectMarks() {
     worksheet.innerHTML = "<p>Loading class marks...</p>";
 
     try {
+        const classesResponse = await fetch("/api/faculty/attendance/classes");
+        if (!classesResponse.ok) throw new Error("Unable to load assigned class.");
+        const [advisor] = await classesResponse.json();
+        if (!advisor) {
+            worksheet.textContent = "No class advisor assignment found.";
+            return;
+        }
         const params = new URLSearchParams({
-            batch,
+            batch: advisor.batch,
             year,
             semester,
             exam_type: examType
@@ -5297,6 +5302,7 @@ function showNoticeForm() {
     </div>
 `;
 
+    document.getElementById("noticeForm").addEventListener("submit", createNotice);
     document
     .getElementById("cancelNoticeBtn")
     .addEventListener("click", () => {

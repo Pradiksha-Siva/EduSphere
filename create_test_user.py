@@ -1,25 +1,39 @@
-from werkzeug.security import generate_password_hash
+"""Create one synthetic student in an explicitly selected non-production environment."""
 
-from app import app
-from extensions import db
-from models import Student
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from sqlalchemy.exc import SQLAlchemyError
+
+from account_utils import account_session, prompt_hash
 
 
-with app.app_context():
+def main():
+    load_dotenv(Path(__file__).with_name(".env"))
+    if os.getenv("APP_ENV", "").strip().lower() not in {"development", "test"}:
+        raise SystemExit("Test accounts require APP_ENV=development or test.")
 
-    student = Student(
-        register_no="TEST001",
-        first_name="Test",
-        last_name="Student",
-        email="student@test.com",
-        phone="9876543210",
-        year=2,
-        semester=4,
-        section="A",
-        password_hash=generate_password_hash("student123")
-    )
+    from models import Student
 
-    db.session.add(student)
-    db.session.commit()
+    password_hash = prompt_hash()
+    try:
+        with account_session() as session:
+            session.add(Student(
+                register_no="TEST-SYNTHETIC-001",
+                first_name="Synthetic",
+                last_name="TestStudent",
+                email="student-001@example.invalid",
+                year=1,
+                semester=1,
+                section="TEST",
+                password_hash=password_hash,
+            ))
+            session.commit()
+    except SQLAlchemyError:
+        raise SystemExit("Test account creation failed. Check configuration and duplicates.") from None
+    print("Synthetic test account created.")
 
-    print("Test student created successfully")
+
+if __name__ == "__main__":
+    main()
