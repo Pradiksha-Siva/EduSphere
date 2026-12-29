@@ -1,4 +1,60 @@
-.env
-.venv/
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+
+# Virtual environments
+venv/
+.venv/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Local databases and dumps. Keep the reviewed schema in source control.
+*.sql
+!/edusphere_schema.sql
+*.sql.gz
+*.sql.zip
+*.dump
+*.ibd
+*.ibdata
+ibdata*
+*.myd
+*.myi
+*.cnf
+my.ini
+mysql-data/
+backups/
+*.backup
+*.db
+*.sqlite
+*.sqlite3
+
+# Flask private files, uploaded coursework and local credentials
+/instance/
+uploads/
+*.pem
+*.key
+*.p12
+*.pfx
+.mylogin.cnf
+credentials.json
+secrets.json
+
+# Testing
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Temporary files
+*.tmp
+*.bak
+
+# OS files
+.DS_Store
+Thumbs.db

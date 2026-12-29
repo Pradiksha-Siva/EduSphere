@@ -4,6 +4,7 @@
 <head>
 
     <meta charset="UTF-8">
+    <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>EduSphere — Department Portal</title>
@@ -75,7 +76,7 @@
                 </h2>
 
                 <div class="dept-pill" id="deptPill">
-    {{ department_name|safe }}
+    {{ department_name }}
 </div>
 
             </div>
@@ -143,6 +144,7 @@
 <script src="https://cdn.jsdelivr.net/npm/jspreadsheet-ce@5/dist/index.min.js"></script>
 
 <!-- DASHBOARD JS: LOAD ONLY ONCE -->
+<script src="{{ url_for('static', filename='js/academic-portal.js') }}"></script>
 <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 
 

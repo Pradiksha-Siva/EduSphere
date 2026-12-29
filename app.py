@@ -1,33 +1,32 @@
 import os
 import uuid
 from werkzeug.utils import secure_filename
-from flask import send_from_directory
+from flask import Flask, jsonify, render_template, request, send_file, send_from_directory, session
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 from io import BytesIO
-from flask import send_file
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from config import Config
-from flask import Flask, render_template
 from routes.auth import auth
-from flask import Flask, render_template, session, jsonify
+from routes.accounts import accounts
+from routes.academics import (
+    academics, _advisor_classes, _class_filter, teaching_classes, visible_material
+)
 from extensions import db
-from flask import Flask, render_template, session, jsonify, request
-from datetime import datetime
+from datetime import date, datetime
+from sqlalchemy import and_, false, or_
 from models import (
     ClassAdvisor,
     Department,
     Staff,
     Student,
-    Admin,
     Subject,
     Attendance,
     Marks,
     Assignment,
     Notes,
     Notice,
-    Complaint,
     LeaveApplication,
     Timetable,
     Document,
@@ -39,6 +38,13 @@ app = Flask(__name__)
 app.config.from_object(Config)
 db.init_app(app)
 app.register_blueprint(auth)
+app.register_blueprint(accounts)
+app.register_blueprint(academics)
+
+@app.errorhandler(413)
+def upload_too_large(error):
+    limit = app.config["MAX_UPLOAD_MB"]
+    return jsonify({"error": f"Upload exceeds the {limit} MB request limit. Choose a smaller file."}), 413
 
 @app.route("/")
 @app.route("/dashboard")
@@ -77,13 +83,9 @@ def get_notes():
     if not department_id:
         return jsonify({"error": "Department not assigned"}), 400
 
-    notes = (
-        Notes.query
-        .join(Subject)
-        .filter(Subject.department_id == department_id)
-        .order_by(Notes.uploaded_at.desc())
-        .all()
-    )
+    notes = visible_material(Notes, session.get("user_id"), session["user_role"]).order_by(
+        Notes.uploaded_at.desc()
+    ).all()
 
     notes_data = []
 
@@ -92,7 +94,7 @@ def get_notes():
             "note_id": note.note_id,
             "title": note.title,
             "description": note.description,
-            "file_url": note.file_url,
+            "file_url": f"/api/notes/{note.note_id}/download" if note.file_url else None,
             "subject_name": note.subject.subject_name,
             "subject_code": note.subject.subject_code,
             "semester": note.subject.semester,
@@ -262,7 +264,7 @@ def get_faculty_notes():
             "note_id": note.note_id,
             "title": note.title,
             "description": note.description,
-            "file_url": note.file_url,
+            "file_url": f"/api/notes/{note.note_id}/download" if note.file_url else None,
 
             "subject_name": (
                 note.subject.subject_name
@@ -298,13 +300,9 @@ def get_assignments():
     if not department_id:
         return jsonify({"error": "Department not assigned"}), 400
 
-    assignments = (
-        Assignment.query
-        .join(Subject)
-        .filter(Subject.department_id == department_id)
-        .order_by(Assignment.due_date.asc())
-        .all()
-    )
+    assignments = visible_material(
+        Assignment, session.get("user_id"), session["user_role"]
+    ).order_by(Assignment.due_date.asc()).all()
 
     assignments_data = []
 
@@ -314,7 +312,7 @@ def get_assignments():
             "assignment_id": assignment.assignment_id,
             "title": assignment.title,
             "description": assignment.description,
-            "file_url": assignment.file_url,
+            "file_url": f"/api/assignments/{assignment.assignment_id}/download" if assignment.file_url else None,
             "due_date": (
                 assignment.due_date.strftime("%d %b %Y")
                 if assignment.due_date
@@ -564,117 +562,101 @@ def get_faculty_submission_filters():
         ]
     }), 200
 
+def _attendance_roster(staff_id, subject_id, batch):
+    """Resolve the same authorized student query for listing and saving."""
+    if not staff_id:
+        return None
+    classes = _advisor_classes(staff_id)
+    roster = Student.query
+    if subject_id is not None:
+        subject = Subject.query.filter_by(subject_id=subject_id, staff_id=staff_id).first()
+        if not subject or not subject.department_id or not subject.semester:
+            return None
+        roster = roster.filter_by(department_id=subject.department_id, semester=subject.semester)
+        classes = teaching_classes(subject, require_schedule=False)
+
+    if batch is not None:
+        classes = [c for c in classes if c.batch == batch]
+    if not classes:
+        return None
+    return roster.filter(or_(*(_class_filter(c) for c in classes)))
+
+
 @app.route("/api/faculty/attendance/classes", methods=["GET"])
 def get_faculty_attendance_classes():
-
     if session.get("user_role") != "faculty":
         return jsonify({"error": "Faculty login required"}), 403
-
-    staff_id = session.get("user_id")
-
-    advisor_classes = (
-        ClassAdvisor.query
-        .filter_by(staff_id=staff_id)
-        .all()
-    )
 
     return jsonify([
         {
             "department_id": advisor.department_id,
             "academic_year": advisor.academic_year,
-            "section": advisor.section
+            "section": advisor.section,
+            "batch": advisor.batch
         }
-        for advisor in advisor_classes
+        for advisor in _advisor_classes(session.get("user_id"))
     ]), 200
-
-
 
 
 @app.route("/api/faculty/attendance/students", methods=["GET"])
 def get_faculty_attendance_students():
-
     if session.get("user_role") != "faculty":
         return jsonify({"error": "Faculty login required"}), 403
 
-    staff_id = session.get("user_id")
     subject_id = request.args.get("subject_id", type=int)
+    if "subject_id" in request.args and (subject_id is None or subject_id <= 0):
+        return jsonify({"error": "Invalid subject ID."}), 400
 
-    # Subject-wise attendance
-    if subject_id is not None:
-
-        subject = Subject.query.filter_by(
-            subject_id=subject_id,
-            staff_id=staff_id
-        ).first()
-
-        if subject is None:
-            return jsonify({
-                "error": "You are not assigned to this subject."
-            }), 403
-
-        students = (
-            Student.query
-            .filter_by(
-                department_id=subject.department_id,
-                semester=subject.semester
-            )
-            .order_by(Student.register_no.asc())
-            .all()
-        )
-
-    # Overall class attendance
-    else:
-
-        advisor = ClassAdvisor.query.filter_by(
-            staff_id=staff_id
-        ).first()
-
-        if advisor is None:
-            return jsonify({
-                "error": "You are not a class advisor."
-            }), 403
-
-        students = (
-            Student.query
-            .filter_by(
-                department_id=advisor.department_id,
-                year=advisor.academic_year,
-                section=advisor.section
-            )
-            .order_by(Student.register_no.asc())
-            .all()
-        )
+    roster = _attendance_roster(session.get("user_id"), subject_id, request.args.get("batch"))
+    if roster is None:
+        return jsonify({"error": "No matching class and batch assignment."}), 403
 
     return jsonify([
         {
             "student_id": student.student_id,
             "register_no": student.register_no,
-            "student_name": (
-                f"{student.first_name} {student.last_name or ''}"
-            ).strip()
+            "student_name": f"{student.first_name} {student.last_name or ''}".strip(),
+            "batch": student.batch,
+            "academic_year": student.year,
+            "section": student.section
         }
-        for student in students
+        for student in roster.order_by(Student.register_no.asc()).all()
     ]), 200
 
 
 @app.route("/api/faculty/attendance/overall", methods=["POST"])
 def save_overall_attendance():
+    return _save_attendance(subject_mode=False)
 
+
+@app.route("/api/faculty/attendance/subject", methods=["POST"])
+def save_subject_attendance():
+    return _save_attendance(subject_mode=True)
+
+
+def _save_attendance(subject_mode):
     if session.get("user_role") != "faculty":
         return jsonify({"error": "Faculty login required"}), 403
 
     staff_id = session.get("user_id")
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON object is required."}), 400
 
-    advisor = ClassAdvisor.query.filter_by(
-        staff_id=staff_id
-    ).first()
+    subject_id = data.get("subject_id")
+    if subject_mode:
+        if type(subject_id) is not int or subject_id <= 0:
+            return jsonify({"error": "A valid subject ID is required."}), 400
+    elif subject_id is not None:
+        return jsonify({"error": "Overall attendance cannot include a subject."}), 400
 
-    if advisor is None:
-        return jsonify({"error": "You are not a class advisor."}), 403
+    roster = _attendance_roster(staff_id, subject_id, data.get("batch"))
+    if roster is None:
+        return jsonify({"error": "No matching class and batch assignment."}), 403
 
-    data = request.get_json(silent=True) or {}
     attendance_date = data.get("attendance_date")
     records = data.get("records")
+    label = "Subject" if subject_mode else "Overall"
 
     if not attendance_date or not isinstance(records, list) or not records:
         return jsonify({
@@ -682,9 +664,7 @@ def save_overall_attendance():
         }), 400
 
     try:
-        attendance_date = __import__("datetime").date.fromisoformat(
-            attendance_date
-        )
+        attendance_date = date.fromisoformat(attendance_date)
     except (ValueError, TypeError):
         return jsonify({"error": "Invalid attendance date."}), 400
 
@@ -698,7 +678,7 @@ def save_overall_attendance():
         student_id = item.get("student_id")
         status = item.get("status")
 
-        if not isinstance(student_id, int) or status not in valid_statuses:
+        if type(student_id) is not int or not isinstance(status, str) or status not in valid_statuses:
             return jsonify({"error": "Invalid student ID or status."}), 400
 
         if student_id in student_ids:
@@ -706,12 +686,7 @@ def save_overall_attendance():
 
         student_ids.add(student_id)
 
-    students = Student.query.filter(
-        Student.student_id.in_(student_ids),
-        Student.department_id == advisor.department_id,
-        Student.year == advisor.academic_year,
-        Student.section == advisor.section
-    ).all()
+    students = roster.filter(Student.student_id.in_(student_ids)).with_for_update().all()
 
     if len(students) != len(student_ids):
         return jsonify({
@@ -721,36 +696,42 @@ def save_overall_attendance():
     existing_records = Attendance.query.filter(
         Attendance.student_id.in_(student_ids),
         Attendance.attendance_date == attendance_date,
-        Attendance.attendance_type == "Overall"
-    ).all()
+        Attendance.subject_id == subject_id
+    ).with_for_update().first()
 
     if existing_records:
         return jsonify({
-            "error": "Overall attendance already exists for one or more students on this date."
+            "error": f"{label} attendance already exists for one or more students on this date."
         }), 409
 
     try:
         for item in records:
             db.session.add(Attendance(
                 student_id=item["student_id"],
-                subject_id=None,
+                subject_id=subject_id,
                 attendance_date=attendance_date,
                 status=item["status"],
-                marked_by=staff_id,
-                attendance_type="Overall"
+                marked_by=staff_id
             ))
 
         db.session.commit()
 
     except Exception:
         db.session.rollback()
-        app.logger.exception("Failed to save overall attendance")
+        app.logger.error("Failed to save attendance")
         return jsonify({"error": "Failed to save attendance."}), 500
 
     return jsonify({
-        "message": "Overall attendance saved successfully.",
+        "message": f"{label} attendance saved successfully.",
         "saved_count": len(records)
     }), 201
+
+def _subject_student_scope(staff_id, subject_id, column=Student.student_id):
+    roster = _attendance_roster(staff_id, subject_id, None)
+    if roster is None:
+        return false()
+    return column.in_(roster.with_entities(Student.student_id).statement)
+
 
 @app.route("/api/faculty/marks/students")
 def get_faculty_marks_students():
@@ -802,7 +783,7 @@ def get_faculty_marks_students():
             semester=timetable_row.semester,
             section=timetable_row.section,
             department_id=timetable_row.department_id
-        ).order_by(Student.register_no.asc()).all()
+        ).filter(_subject_student_scope(staff_id, subject_id)).order_by(Student.register_no.asc()).all()
 
         for student in class_students:
             if student.student_id not in seen_ids:
@@ -818,8 +799,6 @@ def get_faculty_marks_students():
     return jsonify(students)
 
 
-
-from datetime import datetime
 
 @app.route("/api/faculty/marks/existing", methods=["GET"])
 def get_existing_faculty_marks():
@@ -859,6 +838,7 @@ def get_existing_faculty_marks():
             Marks.subject_id == subject_id,
             Marks.staff_id == staff_id,
             Marks.exam_type == exam_type,
+            _subject_student_scope(staff_id, subject_id),
             Student.department_id == subject.department_id,
             Student.year == academic_year,
             Student.semester == semester,  
@@ -890,14 +870,13 @@ def save_faculty_marks():
     subject_id = data.get("subject_id")
     academic_year = data.get("academic_year")
     semester = data.get("semester")
-    semester = int(semester)
     section = data.get("section")
     exam_type = data.get("exam_type")
     maximum_marks = data.get("maximum_marks")
     records = data.get("records")
 
     if not all([
-        subject_id, academic_year, section,
+        subject_id, academic_year, semester, section,
         exam_type, maximum_marks
     ]) or not isinstance(records, list) or not records:
         return jsonify({
@@ -907,6 +886,7 @@ def save_faculty_marks():
     try:
         subject_id = int(subject_id)
         academic_year = int(academic_year)
+        semester = int(semester)
         maximum_marks = float(maximum_marks)
         section = str(section).strip().upper()
         exam_type = str(exam_type).strip()
@@ -969,6 +949,7 @@ def save_faculty_marks():
 
         students = Student.query.filter(
             Student.student_id.in_(student_ids),
+            _subject_student_scope(staff_id, subject_id),
             Student.department_id == subject.department_id,
             Student.year == academic_year,
             Student.semester == semester,
@@ -1078,6 +1059,10 @@ def publish_faculty_marks():
                 "error": "Subject not assigned to you."
             }), 403
 
+        semester = subject.semester
+        if not semester or int(data.get("semester", semester)) != semester:
+            return jsonify({"error": "Semester does not match the subject."}), 400
+
         marks = (
             Marks.query
             .join(Student, Marks.student_id == Student.student_id)
@@ -1085,9 +1070,12 @@ def publish_faculty_marks():
                 Marks.subject_id == subject_id,
                 Marks.staff_id == staff_id,
                 Marks.exam_type == exam_type,
+                _subject_student_scope(staff_id, subject_id),
+                Marks.academic_year == academic_year,
+                Marks.semester == semester,
                 Student.department_id == subject.department_id,
                 Student.year == academic_year,
-                Student.semester == 4,
+                Student.semester == semester,
                 Student.section == section
             )
             .all()
@@ -1541,6 +1529,9 @@ def get_attendance():
     if "user_role" not in session:
         return jsonify({"error": "Please login first"}), 401
 
+    if session.get("user_role") != "student":
+        return jsonify({"error": "Student login required"}), 403
+
     student_id = session.get("user_id")
 
     if not student_id:
@@ -1555,12 +1546,12 @@ def get_attendance():
 
     overall_records = [
         record for record in attendance_records
-        if record.subject_id is None
+        if record.is_overall
     ]
 
     subject_records = [
         record for record in attendance_records
-        if record.subject_id is not None
+        if not record.is_overall
     ]
 
     def calculate_summary(records):
@@ -1581,7 +1572,7 @@ def get_attendance():
     subjects = {}
 
     for record in subject_records:
-        subject = Subject.query.get(record.subject_id)
+        subject = record.subject
 
         if not subject:
             continue
@@ -1610,11 +1601,7 @@ def get_attendance():
     records = []
 
     for record in attendance_records:
-        subject = (
-            Subject.query.get(record.subject_id)
-            if record.subject_id is not None
-            else None
-        )
+        subject = record.subject
 
         records.append({
             "subject_name": (
@@ -1636,7 +1623,7 @@ def get_attendance():
         })
 
     return jsonify({
-        "overall": calculate_summary(subject_records),
+        "overall": calculate_summary(overall_records),
         "subjects": list(subjects.values()),
         "records": records
     }), 200
@@ -1721,8 +1708,6 @@ def get_leave_applications():
         for item in applications
     ])
 
-
-from datetime import date, datetime
 
 @app.route("/api/leave-applications", methods=["POST"])
 def submit_leave_application():
@@ -1857,11 +1842,11 @@ def get_faculty_leave_applications():
         )
         db.session.add(visit)
 
-    # Get leave applications from the faculty member's department
+    # Only advisors may review requests for their assigned classes.
     applications = (
         LeaveApplication.query
         .join(Student, LeaveApplication.student_id == Student.student_id)
-        .filter(Student.department_id == staff.department_id)
+        .filter(or_(false(), *(_class_filter(c) for c in _advisor_classes(staff_id))))
         .order_by(LeaveApplication.applied_at.desc())
         .all()
     )
@@ -1942,14 +1927,14 @@ def update_faculty_leave_application(leave_id):
         .join(Student, LeaveApplication.student_id == Student.student_id)
         .filter(
             LeaveApplication.leave_id == leave_id,
-            Student.department_id == staff.department_id
+            or_(false(), *(_class_filter(c) for c in _advisor_classes(staff_id)))
         )
         .first()
     )
 
     if not application:
         return jsonify({
-            "error": "Application not found in your department."
+            "error": "Application not found in your assigned classes."
         }), 404
 
     if application.status != "Pending":
@@ -1990,15 +1975,30 @@ def upload_document():
     if not document_name or not document_type or not file:
         return jsonify({"error": "All fields are required."}), 400
 
-    allowed_extensions = {"pdf", "jpg", "jpeg", "png"}
+    signatures = {
+        "pdf": b"%PDF-",
+        "jpg": b"\xff\xd8\xff",
+        "jpeg": b"\xff\xd8\xff",
+        "png": b"\x89PNG\r\n\x1a\n",
+    }
     extension = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
 
-    if extension not in allowed_extensions:
+    if extension not in signatures:
         return jsonify({"error": "Only PDF, JPG and PNG files are allowed."}), 400
 
-    upload_folder = os.path.join(app.instance_path, "student_documents")
-    os.makedirs(upload_folder, exist_ok=True)
+    try:
+        header = file.stream.read(8)
+        file.stream.seek(0)
+    except OSError as error:
+        app.logger.error("Document read failed (%s)", type(error).__name__)
+        return jsonify({"error": "Unable to read the file. Please try again."}), 500
 
+    if not header:
+        return jsonify({"error": "The selected file is empty."}), 400
+    if not header.startswith(signatures[extension]):
+        return jsonify({"error": "File contents do not match the file extension."}), 400
+
+    upload_folder = os.path.join(app.instance_path, "student_documents")
     original_filename = secure_filename(file.filename)
 
     if not original_filename:
@@ -2008,6 +2008,7 @@ def upload_document():
     file_path = os.path.join(upload_folder, stored_filename)
 
     try:
+        os.makedirs(upload_folder, exist_ok=True)
         file.save(file_path)
 
         document = Document(
@@ -2020,21 +2021,28 @@ def upload_document():
         )
 
         db.session.add(document)
+        db.session.flush()
+        document_id = document.document_id
         db.session.commit()
 
-        return jsonify({
-            "message": "Document uploaded successfully.",
-            "document_id": document.document_id
-        }), 201
-
-    except Exception:
-        db.session.rollback()
-
-        if os.path.exists(file_path):
+    except Exception as error:
+        app.logger.error("Document upload failed (%s)", type(error).__name__)
+        try:
+            db.session.rollback()
+        except Exception as rollback_error:
+            app.logger.error("Document rollback failed (%s)", type(rollback_error).__name__)
+        try:
             os.remove(file_path)
-
-        app.logger.exception("Document upload failed")
+        except FileNotFoundError:
+            pass
+        except OSError as cleanup_error:
+            app.logger.error("Document cleanup failed (%s)", type(cleanup_error).__name__)
         return jsonify({"error": "Upload failed. Please try again."}), 500
+
+    return jsonify({
+        "message": "Document uploaded successfully.",
+        "document_id": document_id
+    }), 201
 
 @app.route("/api/documents", methods=["GET"])
 def get_student_documents():
@@ -2056,17 +2064,25 @@ def get_student_documents():
         }
         for doc in documents
     ]), 200
+def _document_advisor():
+    advisor = ClassAdvisor.query.filter_by(staff_id=session.get("user_id")).first()
+    if (
+        advisor is None
+        or (advisor.department_id or 0) <= 0
+        or (advisor.academic_year or 0) <= 0
+        or not (advisor.section or "").strip()
+        or not (advisor.batch or "").strip()
+    ):
+        return None
+    return advisor
+
+
 @app.route("/api/faculty/documents", methods=["GET"])
 def get_faculty_documents():
     if session.get("user_role") != "faculty":
         return jsonify({"error": "Faculty login required"}), 403
 
-    staff_id = session.get("user_id")
-
-    advisor = ClassAdvisor.query.filter_by(
-        staff_id=staff_id
-    ).first()
-
+    advisor = _document_advisor()
     if advisor is None:
         return jsonify({
             "error": "You are not assigned as a class advisor."
@@ -2080,6 +2096,7 @@ def get_faculty_documents():
         )
         .filter(
             Student.department_id == advisor.department_id,
+            Student.batch == advisor.batch,
             Student.year == advisor.academic_year,
             Student.section == advisor.section
         )
@@ -2116,12 +2133,7 @@ def download_faculty_document(document_id):
     if session.get("user_role") != "faculty":
         return jsonify({"error": "Faculty login required"}), 403
 
-    staff_id = session.get("user_id")
-
-    advisor = ClassAdvisor.query.filter_by(
-        staff_id=staff_id
-    ).first()
-
+    advisor = _document_advisor()
     if advisor is None:
         return jsonify({
             "error": "You are not assigned as a class advisor."
@@ -2133,6 +2145,7 @@ def download_faculty_document(document_id):
         .filter(
             Document.document_id == document_id,
             Student.department_id == advisor.department_id,
+            Student.batch == advisor.batch,
             Student.year == advisor.academic_year,
             Student.section == advisor.section
         )
@@ -2164,12 +2177,7 @@ def view_faculty_document(document_id):
     if session.get("user_role") != "faculty":
         return jsonify({"error": "Faculty login required"}), 403
 
-    staff_id = session.get("user_id")
-
-    advisor = ClassAdvisor.query.filter_by(
-        staff_id=staff_id
-    ).first()
-
+    advisor = _document_advisor()
     if advisor is None:
         return jsonify({
             "error": "You are not assigned as a class advisor."
@@ -2181,6 +2189,7 @@ def view_faculty_document(document_id):
         .filter(
             Document.document_id == document_id,
             Student.department_id == advisor.department_id,
+            Student.batch == advisor.batch,
             Student.year == advisor.academic_year,
             Student.section == advisor.section
         )
@@ -2212,21 +2221,19 @@ def review_faculty_document(document_id):
     if session.get("user_role") != "faculty":
         return jsonify({"error": "Faculty login required"}), 403
 
-    staff_id = session.get("user_id")
-
-    advisor = ClassAdvisor.query.filter_by(
-        staff_id=staff_id
-    ).first()
-
+    advisor = _document_advisor()
     if advisor is None:
         return jsonify({
             "error": "You are not assigned as a class advisor."
         }), 403
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON object is required."}), 400
+
     new_status = data.get("status")
 
-    if new_status not in {"Accepted", "Rejected"}:
+    if not isinstance(new_status, str) or new_status not in {"Accepted", "Rejected"}:
         return jsonify({
             "error": "Status must be Accepted or Rejected."
         }), 400
@@ -2237,6 +2244,7 @@ def review_faculty_document(document_id):
         .filter(
             Document.document_id == document_id,
             Student.department_id == advisor.department_id,
+            Student.batch == advisor.batch,
             Student.year == advisor.academic_year,
             Student.section == advisor.section
         )
@@ -2295,6 +2303,23 @@ def download_student_document(document_id):
         download_name=document.original_filename
     )
 
+def _submission_scope(staff_id, subject_id):
+    if not subject_id:
+        return false()
+    return and_(
+        Assignment.staff_id == staff_id,
+        Assignment.subject_id == subject_id,
+        _subject_student_scope(staff_id, subject_id, Submission.student_id)
+    )
+
+
+def _can_review_submission(staff_id, submission):
+    return Submission.query.join(Assignment).filter(
+        Submission.submission_id == submission.submission_id,
+        _submission_scope(staff_id, submission.assignment.subject_id)
+    ).first() is not None
+
+
 @app.route("/api/assignment-submissions/<int:submission_id>/download", methods=["GET"])
 def download_assignment_submission(submission_id):
     role = session.get("user_role")
@@ -2312,18 +2337,14 @@ def download_assignment_submission(submission_id):
 
     # Students can download only their own submissions
     if role == "student":
-        if submission.student_id != user_id:
+        if submission.student_id != user_id or not visible_material(
+            Assignment, user_id, role
+        ).filter(Assignment.assignment_id == submission.assignment_id).first():
             return jsonify({"error": "Access denied"}), 403
 
     # Faculty can download submissions only for their assigned subjects
     elif role == "faculty":
-        assignment = Assignment.query.filter_by(
-            assignment_id=submission.assignment_id
-        ).join(Subject).filter(
-            Subject.staff_id == user_id
-        ).first()
-
-        if assignment is None:
+        if not _can_review_submission(user_id, submission):
             return jsonify({"error": "Access denied"}), 403
 
     upload_folder = os.path.join(
@@ -2358,19 +2379,13 @@ def view_assignment_submission(submission_id):
         return jsonify({"error": "Submission not found"}), 404
 
     if role == "student":
-        if submission.student_id != user_id:
+        if submission.student_id != user_id or not visible_material(
+            Assignment, user_id, role
+        ).filter(Assignment.assignment_id == submission.assignment_id).first():
             return jsonify({"error": "Access denied"}), 403
 
     elif role == "faculty":
-        assignment = (
-            Assignment.query
-            .filter_by(assignment_id=submission.assignment_id)
-            .join(Subject)
-            .filter(Subject.staff_id == user_id)
-            .first()
-        )
-
-        if assignment is None:
+        if not _can_review_submission(user_id, submission):
             return jsonify({"error": "Access denied"}), 403
 
     upload_folder = os.path.join(
@@ -2404,19 +2419,13 @@ def submit_assignment():
             "error": "Assignment and submission file are required."
         }), 400
 
-    assignment = (
-        Assignment.query
-        .join(Subject)
-        .join(Student, Student.department_id == Subject.department_id)
-        .filter(
-            Assignment.assignment_id == assignment_id,
-            Student.student_id == student_id
-        )
-        .first()
-    )
-
+    assignment = visible_material(Assignment, student_id, "student").filter(
+        Assignment.assignment_id == assignment_id
+    ).first()
     if not assignment:
         return jsonify({"error": "Assignment not found"}), 404
+    if assignment.due_date and assignment.due_date < date.today():
+        return jsonify({"error": "Assignment deadline has passed."}), 409
 
     allowed_extensions = {"pdf", "doc", "docx", "ppt", "pptx"}
     original_filename = secure_filename(file.filename)
@@ -2481,6 +2490,9 @@ def get_assignment_submissions():
     submissions = (
         Submission.query
         .filter_by(student_id=student_id)
+        .filter(Submission.assignment_id.in_(
+            visible_material(Assignment, student_id, "student").with_entities(Assignment.assignment_id).statement
+        ))
         .order_by(Submission.submitted_at.desc())
         .all()
     )
@@ -2540,7 +2552,11 @@ def get_faculty_assignment_submissions():
     if assignment_id is not None:
         query = query.filter(Assignment.assignment_id == assignment_id)
 
-    submissions = query.order_by(Submission.submitted_at.desc()).all()
+    subjects = Subject.query.filter_by(staff_id=staff_id, department_id=staff.department_id)
+    if subject_id is not None:
+        subjects = subjects.filter_by(subject_id=subject_id)
+    scopes = [_submission_scope(staff_id, subject.subject_id) for subject in subjects]
+    submissions = query.filter(or_(false(), *scopes)).order_by(Submission.submitted_at.desc()).all()
 
     return jsonify([
         {
@@ -2595,7 +2611,9 @@ def get_faculty_subject_assignments(subject_id):
             item.due_date.strftime("%d %b %Y")
             if item.due_date else ""
         ),
-        "file_url": item.file_url
+        "file_url": f"/api/assignments/{item.assignment_id}/download" if item.file_url else None,
+        "academic_year": item.academic_year, "semester": item.semester,
+        "section": item.section, "batch": item.batch
     }
     for item in assignments
 ]), 200
@@ -2632,7 +2650,7 @@ def submit_student_voice():
     if not isinstance(is_anonymous, bool):
         return jsonify({"error": "Invalid anonymous setting."}), 400
 
-    student = Student.query.get(student_id)
+    student = db.session.get(Student, student_id)
 
     if student is None:
         return jsonify({"error": "Student not found."}), 404
@@ -2663,10 +2681,21 @@ def submit_student_voice():
             "error": "Submission failed. Please try again."
         }), 500
 
-@app.route(
-    "/api/faculty/student-voice",
-    methods=["GET"]
-)
+def _visible_faculty_voices(staff):
+    # Department-wide feedback and private advisor messages have distinct audiences.
+    scopes = [
+        and_(StudentVoice.target_audience == "Class Advisor", _class_filter(advisor))
+        for advisor in _advisor_classes(staff.staff_id)
+    ]
+    if staff.department_id:
+        scopes.append(and_(
+            StudentVoice.target_audience == "Faculty",
+            Student.department_id == staff.department_id
+        ))
+    return StudentVoice.query.join(StudentVoice.student).filter(or_(false(), *scopes))
+
+
+@app.route("/api/faculty/student-voice", methods=["GET"])
 def get_faculty_student_voice():
 
     # Only faculty can access this endpoint
@@ -2686,52 +2715,7 @@ def get_faculty_student_voice():
             "error": "Faculty account not found"
         }), 404
 
-    # Get class advisor assignment, if available
-    advisor = ClassAdvisor.query.filter_by(
-        staff_id=staff_id
-    ).first()
-
-    query = (
-        StudentVoice.query
-        .join(
-            Student,
-            StudentVoice.student_id == Student.student_id
-        )
-    )
-
-    # Faculty-targeted submissions:
-    # visible to staff in the same department
-    faculty_filter = (
-        (StudentVoice.target_audience == "Faculty")
-        & (Student.department_id == staff.department_id)
-    )
-
-    # Class Advisor-targeted submissions:
-    # visible only to the assigned class advisor
-    if advisor:
-
-        advisor_filter = (
-            (StudentVoice.target_audience == "Class Advisor")
-            & (Student.department_id == advisor.department_id)
-            & (Student.year == advisor.academic_year)
-            & (Student.section == advisor.section)
-        )
-
-        query = query.filter(
-            faculty_filter | advisor_filter
-        )
-
-    else:
-
-        query = query.filter(
-            faculty_filter
-        )
-
-    voices = (
-        query
-        .order_by(StudentVoice.created_at.desc())
-        .all()
-    )
+    voices = _visible_faculty_voices(staff).order_by(StudentVoice.created_at.desc()).all()
 
     voices_data = []
 
@@ -2823,9 +2807,9 @@ def update_student_voice_status(voice_id):
 
     staff_id = session.get("user_id")
 
-    data = request.get_json()
+    data = request.get_json(silent=True)
 
-    if not data:
+    if not isinstance(data, dict) or not isinstance(data.get("status"), str):
         return jsonify({
             "error": "Status is required"
         }), 400
@@ -2856,56 +2840,9 @@ def update_student_voice_status(voice_id):
             "error": "Faculty account not found"
         }), 404
 
-    # Find the requested submission
-    voice = (
-        StudentVoice.query
-        .join(
-            Student,
-            StudentVoice.student_id == Student.student_id
-        )
-        .filter(
-            StudentVoice.voice_id == voice_id
-        )
-        .first()
-    )
-
-    if not voice:
-        return jsonify({
-            "error": "Student Voice submission not found"
-        }), 404
-
-    # Verify that this staff member has permission
-    is_authorized = False
-
-    # Faculty submissions from the same department
-    if (
-        voice.target_audience == "Faculty"
-        and voice.student.department_id
-        == staff.department_id
-    ):
-        is_authorized = True
-
-    # Check Class Advisor submissions
-    advisor = ClassAdvisor.query.filter_by(
-        staff_id=staff_id
-    ).first()
-
-    if (
-        advisor
-        and voice.target_audience == "Class Advisor"
-        and voice.student.department_id
-        == advisor.department_id
-        and voice.student.year
-        == advisor.academic_year
-        and voice.student.section
-        == advisor.section
-    ):
-        is_authorized = True
-
-    if not is_authorized:
-        return jsonify({
-            "error": "You are not authorized to update this submission"
-        }), 403
+    voice = _visible_faculty_voices(staff).filter(StudentVoice.voice_id == voice_id).first()
+    if voice is None:
+        return jsonify({"error": "Student Voice submission not found or access denied."}), 403
 
     # Update status
     voice.status = new_status
@@ -3195,8 +3132,5 @@ def get_notices():
     return jsonify(notices_data), 200
 
 
-with app.app_context():
-    db.create_all()
-
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=app.config["DEBUG"])

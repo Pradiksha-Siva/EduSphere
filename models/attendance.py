@@ -19,6 +19,10 @@ class Attendance(db.Model):
         db.ForeignKey("subject.subject_id")
     )
 
+    @property
+    def is_overall(self):
+        return self.subject_id is None
+
     attendance_date = db.Column(
         db.Date
     )
