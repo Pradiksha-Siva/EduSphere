@@ -133,6 +133,7 @@
 
     <!-- SERVER VALUES -->
 <script>
+    window.PERIOD_ATTENDANCE_ENABLED = {{ config.get("PERIOD_ATTENDANCE_ENABLED", False) | tojson }};
     window.USER_ROLE = "{{ user_role }}";
     window.USER_DEPARTMENT = {{ department_name | tojson }};
 </script>
@@ -145,6 +146,7 @@
 
 <!-- DASHBOARD JS: LOAD ONLY ONCE -->
 <script src="{{ url_for('static', filename='js/academic-portal.js') }}"></script>
+<script src="{{ url_for('static', filename='js/period-attendance.js') }}"></script>
 <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 
 

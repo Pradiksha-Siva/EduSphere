@@ -120,8 +120,8 @@ faculty: {
         label: "Dashboard"
     },
     {
-        id: "faculty-attendance",
-        label: "Attendance"
+        id: "faculty-subject-attendance",
+        label: "Subject Attendance"
     },
     {
         id: "faculty-leave-approval",
@@ -155,6 +155,10 @@ faculty: {
         id: "faculty-my-class",
         label: "My Class",
         children: [
+            {
+                id: "faculty-attendance",
+                label: "Overall Attendance"
+            },
             {
                 id: "faculty-documents",
                 label: "Student Documents"
@@ -427,6 +431,7 @@ function loadView(
     if (!viewContainer) {
         return;
     }
+    if (window.PERIOD_ATTENDANCE_ENABLED && window.EduPeriodAttendance && !window.EduPeriodAttendance.canLeave()) return;
 
 
     if (pageTitle) {
@@ -557,7 +562,8 @@ if (viewId === "std-documents") {
         viewId === "std-attendance" &&
         typeof loadStudentAttendance === "function"
     ) {
-        loadStudentAttendance();
+        if (window.PERIOD_ATTENDANCE_ENABLED) window.EduPeriodAttendance.student(document.getElementById("attendanceContainer"));
+        else loadStudentAttendance();
     }
 
     if (
@@ -598,9 +604,10 @@ if (viewId === "std-documents") {
 }
 
 
-    if (viewId === "faculty-attendance") {
-    initFacultyAttendance();
-}
+    if (viewId === "faculty-attendance" || viewId === "faculty-subject-attendance") {
+        if (viewId === "faculty-subject-attendance" && window.PERIOD_ATTENDANCE_ENABLED) window.EduPeriodAttendance.faculty(document.getElementById("periodAttendanceContainer"));
+        else initFacultyAttendance(viewId === "faculty-subject-attendance" ? "Subject" : "Overall");
+    }
     if (viewId === "faculty-leave-approval") {
     loadFacultyLeaveApplications();
 }
@@ -651,168 +658,13 @@ if (viewId === "faculty-department-timetables") {
 
 
 async function loadDepartmentTimetable() {
-    const container = document.getElementById(
-        "departmentTimetableContainer"
-    );
-
-    const yearSelect = document.getElementById(
-        "departmentTimetableYear"
-    );
-
-    const semesterSelect = document.getElementById(
-        "departmentTimetableSemester"
-    );
-
-    const sectionSelect = document.getElementById(
-        "departmentTimetableSection"
-    );
-
-    if (!container || !yearSelect || !semesterSelect || !sectionSelect) {
-        return;
-    }
-
-    const year = yearSelect.value;
-    const semester = semesterSelect.value;
-    const section = sectionSelect.value;
-
-    if (!year || !semester || !section) {
-        container.textContent =
-            "Select a year, semester and section to view the timetable.";
-        return;
-    }
-
-    container.textContent = "Loading department timetable...";
-
-    try {
-        const response = await fetch(
-            "/api/faculty/department-timetables"
-        );
-
-        if (!response.ok) {
-            throw new Error(`HTTP error: ${response.status}`);
-        }
-
-        const allEntries = await response.json();
-
-        const entries = allEntries.filter(entry =>
-            Number(entry.academic_year) === Number(year) &&
-            Number(entry.semester) === Number(semester) &&
-            String(entry.section).toUpperCase() === section.toUpperCase()
-        );
-
-        if (entries.length === 0) {
-            container.textContent =
-                "No timetable entries found for this class.";
-            return;
-        }
-
-        const periods = [
-            { number: 1, time: "8:30–9:15" },
-            { number: 2, time: "9:15–10:00" },
-            { number: 3, time: "10:00–10:45" },
-            { number: 4, time: "11:00–11:45" },
-            { number: 5, time: "11:45–12:30" },
-            { number: 6, time: "12:30–1:15" },
-            { number: 7, time: "2:00–2:45" },
-            { number: 8, time: "2:45–3:30" },
-            { number: 9, time: "3:45–4:35" }
-        ];
-
-        const days = [
-            "Monday", "Tuesday", "Wednesday",
-            "Thursday", "Friday", "Saturday"
-        ];
-
-        const table = document.createElement("table");
-        table.className = "dashboard-timetable faculty-weekly-timetable";
-
-        const thead = document.createElement("thead");
-
-        const timeRow = document.createElement("tr");
-        const firstHeading = document.createElement("th");
-        firstHeading.textContent = "DAY / TIME";
-        timeRow.appendChild(firstHeading);
-
-        periods.forEach(period => {
-            const th = document.createElement("th");
-            th.textContent = period.time;
-            timeRow.appendChild(th);
-        });
-
-        thead.appendChild(timeRow);
-
-        const periodRow = document.createElement("tr");
-        const periodHeading = document.createElement("th");
-        periodHeading.textContent = "PERIOD";
-        periodRow.appendChild(periodHeading);
-
-        periods.forEach(period => {
-            const th = document.createElement("th");
-            th.textContent = period.number;
-            periodRow.appendChild(th);
-        });
-
-        thead.appendChild(periodRow);
-        table.appendChild(thead);
-
-        const tbody = document.createElement("tbody");
-
-        days.forEach(day => {
-            const row = document.createElement("tr");
-
-            const dayCell = document.createElement("th");
-            dayCell.scope = "row";
-            dayCell.textContent = day.toUpperCase();
-            row.appendChild(dayCell);
-
-            periods.forEach(period => {
-                const cell = document.createElement("td");
-
-                const matches = entries.filter(entry =>
-                    String(entry.day_of_week).toLowerCase() ===
-                        day.toLowerCase() &&
-                    Number(entry.period_number) === period.number
-                );
-
-                matches.forEach((entry, index) => {
-                    if (index > 0) {
-                        cell.appendChild(document.createElement("hr"));
-                    }
-
-                    const subject = document.createElement("strong");
-                    subject.textContent = entry.subject_name || "Class";
-                    cell.appendChild(subject);
-
-                    const staff = document.createElement("small");
-                    staff.textContent = entry.staff_name || "Staff not assigned";
-                    cell.appendChild(staff);
-
-                    if (entry.room_number) {
-                        const room = document.createElement("small");
-                        room.textContent = `Room ${entry.room_number}`;
-                        cell.appendChild(room);
-                    }
-                });
-
-                row.appendChild(cell);
-            });
-
-            tbody.appendChild(row);
-        });
-
-        table.appendChild(tbody);
-
-        const wrapper = document.createElement("div");
-        wrapper.className = "faculty-timetable-scroll";
-        wrapper.appendChild(table);
-
-        container.replaceChildren(wrapper);
-
-    } catch (error) {
-        console.error("Department timetable loading error:", error);
-        container.textContent =
-            "Unable to load department timetable. Please try again.";
-    }
+    const container=document.getElementById('departmentTimetableContainer');
+    const year=document.getElementById('departmentTimetableYear')?.value;
+    const sem=document.getElementById('departmentTimetableSemester')?.value;
+    const section=document.getElementById('departmentTimetableSection')?.value;
+    if(!container)return;
+    if(!year||!sem||!section){container.dataset.timetableRequest=String(Number(container.dataset.timetableRequest||0)+1);container.textContent='Select a year, semester and section to view the timetable.';return;}
+    return fetchAcademicTimetable(container,'/api/faculty/department-timetables','department',e=>Number(e.academic_year)===Number(year)&&Number(e.semester)===Number(sem)&&String(e.section).toUpperCase()===section.toUpperCase());
 }
 
 }
@@ -2182,12 +2034,15 @@ if (viewId === "faculty-documents") {
     `;
 }
 
-if (viewId === "faculty-attendance") {
+if (viewId === "faculty-subject-attendance" && window.PERIOD_ATTENDANCE_ENABLED) {
+    return '<div class="section-title"><h3>Subject Attendance</h3></div><div id="periodAttendanceContainer"></div>';
+}
+if (viewId === "faculty-attendance" || viewId === "faculty-subject-attendance") {
     return `
         <div class="section-title">
-            <h3>Attendance Management</h3>
+            <h3>${viewId === "faculty-subject-attendance" ? "Subject Attendance" : "Overall Class Attendance"}</h3>
             <p style="color:var(--muted);font-size:13px;">
-                Manage overall class attendance and subject-wise attendance.
+                ${viewId === "faculty-subject-attendance" ? "Mark and review attendance for the subjects and classes you teach." : "Mark and review daily attendance for your assigned advisor classes."}
             </p>
         </div>
 
@@ -2730,237 +2585,129 @@ if (viewId === "faculty-student-voice") {
     
 }
 
-async function loadTimetable() {
-    const container = document.getElementById("timetableContainer");
-
-    if (!container) return;
-
-    container.textContent = "Loading timetable...";
-
-    try {
-        const response = await fetch("/api/timetable");
-
-        if (!response.ok) {
-            throw new Error(`HTTP error: ${response.status}`);
+// Academic timetable: use stored period numbers/times, not a hard-coded bell schedule.
+// Academic subject colour labels (v1).
+function academicSubjectBadge(kind) {
+    const lab = kind === 'Lab' || kind === 'Laboratory' || kind === 'Practical';
+    const theory = kind === 'Theory';
+    if (!lab && !theory) return null;
+    const badge = document.createElement('span');
+    badge.textContent = lab ? 'Laboratory' : 'Theory';
+    badge.style.cssText = 'display:inline-block;padding:3px 8px;margin:4px 2px;border-radius:6px;font-size:11px;font-weight:700;line-height:1.4;white-space:normal;border:1px solid ' +
+        (lab ? '#d6b8f1;background:#f1e9fc;color:#512680;' : '#b5d0fa;background:#eaf2ff;color:#173b70;');
+    return badge;
+}
+// Academic timetable merged-session display (v1).
+function academicSessionKey(entry) {
+    // The imported plan uses G####-P# for periods of one teaching group.
+    const match = /^(G\d+)-P\d+$/.exec(String(entry.session_ref || ''));
+    if (!match || !entry.subject_type) return null;
+    const members = (entry.classes || [entry]).map(m => JSON.stringify([
+        m.department_id, m.academic_year, m.semester, m.section, m.subject_id
+    ])).sort();
+    return JSON.stringify([match[1], entry.subject_name, entry.subject_type,
+        entry.staff_name, Boolean(entry.combined), entry.room_number || null, members]);
+}
+function academicPeriodCells(entries, day, periods) {
+    const byPeriod = new Map(periods.map(p => [p, []]));
+    for (const e of entries) {
+        if (e.day_of_week === day && byPeriod.has(Number(e.period_number))) {
+            byPeriod.get(Number(e.period_number)).push(e);
         }
-
-        const entries = await response.json();
-
-        if (entries.length === 0) {
-            container.textContent =
-                "No timetable entries found for your class.";
-            return;
-        }
-
-        const periods = [
-            "8:30–9:15",
-            "9:15–10:00",
-            "10:00–10:45",
-            "11:00–11:45",
-            "11:45–12:30",
-            "12:30–1:15",
-            "2:00–2:45",
-            "2:45–3:30",
-            "3:45–4:35"
-        ];
-
-        const days = [
-            "Monday",
-            "Tuesday",
-            "Wednesday",
-            "Thursday",
-            "Friday",
-            "Saturday"
-        ];
-
-        const table = document.createElement("table");
-        table.className = "dashboard-timetable";
-
-        const thead = document.createElement("thead");
-        const headerRow = document.createElement("tr");
-
-        ["Day / Time", ...periods].forEach(label => {
-            const th = document.createElement("th");
-            th.textContent = label;
-            headerRow.appendChild(th);
-        });
-
-        thead.appendChild(headerRow);
-        table.appendChild(thead);
-
-        const tbody = document.createElement("tbody");
-
-        days.forEach(day => {
-            const row = document.createElement("tr");
-
-            const dayCell = document.createElement("td");
-            dayCell.textContent = day;
-            row.appendChild(dayCell);
-
-            for (let period = 1; period <= 9; period++) {
-                const cell = document.createElement("td");
-
-                const entry = entries.find(item =>
-                    item.day_of_week === day &&
-                    Number(item.period_number) === period
-                );
-
-                cell.textContent = entry
-                    ? entry.subject_name
-                    : "";
-
-                row.appendChild(cell);
-            }
-
-            tbody.appendChild(row);
-        });
-
-        table.appendChild(tbody);
-        container.replaceChildren(table);
-
-    } catch (error) {
-        console.error("Timetable loading error:", error);
-        container.textContent =
-            "Unable to load timetable. Please try again.";
     }
+    const blocks = [];
+    for (let i = 0; i < periods.length;) {
+        const p = periods[i], items = byPeriod.get(p);
+        const key = items.length === 1 ? academicSessionKey(items[0]) : null;
+        let end = i;
+        if (key !== null) {
+            while (end + 1 < periods.length) {
+                const next = byPeriod.get(periods[end + 1]);
+                const previous = byPeriod.get(periods[end])[0];
+                if (periods[end + 1] !== periods[end] + 1 || next.length !== 1 ||
+                    academicSessionKey(next[0]) !== key || !previous.end_time ||
+                    previous.end_time !== next[0].start_time) break;
+                end++;
+            }
+        }
+        blocks.push({period: p, span: end-i+1, items});
+        i = end + 1;
+    }
+    return blocks;
+}
+function renderAcademicTimetable(container, entries, mode) {
+    if (!entries.length) { container.textContent = 'No timetable entries found.'; return; }
+    const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    const periods = [...new Set(entries.map(e=>Number(e.period_number)))].filter(n=>Number.isInteger(n)&&n>0).sort((a,b)=>a-b);
+    const table = document.createElement('table');
+    table.className = 'dashboard-timetable faculty-weekly-timetable';
+    const head = table.createTHead().insertRow();
+    function heading(row, value) { const el=document.createElement('th'); el.textContent=value; row.appendChild(el); return el; }
+    heading(head, 'Day / Period');
+    periods.forEach(p=>{
+        const slots=entries.filter(e=>Number(e.period_number)===p);
+        const times=[...new Set(slots.map(e=>`${e.start_time}–${e.end_time}`))];
+        const th=heading(head, `P${p}`);
+        if(times.length===1) {
+            const label=document.createElement('small');label.textContent=times[0];label.style.display='block';th.appendChild(label);
+        } else {
+            for(const time of times) {
+                const label=document.createElement('small');
+                const matching=days.filter(day=>slots.some(e=>e.day_of_week===day&&`${e.start_time}–${e.end_time}`===time));
+                label.textContent=`${matching.map(d=>d.slice(0,3)).join(', ')}: ${time}`;
+                label.style.display='block';th.appendChild(label);
+            }
+        }
+    });
+    const body=table.createTBody();
+    const line=(cell,tag,value)=>{const n=document.createElement(tag);n.textContent=value; n.style.display='block';cell.appendChild(n);};
+    days.forEach(day=>{
+        const row=body.insertRow();heading(row,day).scope='row';
+        academicPeriodCells(entries,day,periods).forEach(block=>{
+            const cell=row.insertCell();
+            cell.colSpan=block.span;
+            cell.style.verticalAlign='middle';
+            block.items.forEach((e,i)=>{
+                if(i)cell.appendChild(document.createElement('hr'));
+                line(cell,'strong',e.subject_name||'Class');
+                const kindBadge=academicSubjectBadge(e.subject_type);
+                if(kindBadge)cell.appendChild(kindBadge);
+                if(e.combined)line(cell,'small','Combined lecture');
+                if(mode==='faculty') {
+                    const members=e.classes||[e];
+                    const groups=new Map();
+                    members.forEach(m=>{const k=`${m.department_code||m.department_id||''} · Year ${m.academic_year} · Sem ${m.semester}`;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(m.section);});
+                    groups.forEach((sections,k)=>line(cell,'small',`${k} · ${[...new Set(sections)].sort().join(' & ')}`));
+                } else if(e.staff_name) line(cell,'small',e.staff_name);
+            });
+        });
+    });
+    const wrapper=document.createElement('div');wrapper.className='faculty-timetable-scroll';wrapper.appendChild(table);container.replaceChildren(wrapper);
+}
+async function fetchAcademicTimetable(container, url, mode, filter) {
+    if(!container)return;
+    // A slow earlier filter response must not overwrite a newer choice.
+    const token=String(Number(container.dataset.timetableRequest||0)+1);container.dataset.timetableRequest=token;
+    container.textContent='Loading timetable...';
+    try {
+        const response=await fetch(url);
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
+        const entries=await response.json();
+        if(container.dataset.timetableRequest!==token||!container.isConnected)return;
+        renderAcademicTimetable(container,filter?entries.filter(filter):entries,mode);
+    } catch(error) {
+        if(container.dataset.timetableRequest===token)container.textContent='Unable to load timetable. Please try again.';
+        console.error('Timetable loading error:',error);
+    }
+}
+async function loadTimetable() {
+    return fetchAcademicTimetable(document.getElementById('timetableContainer'),'/api/timetable','student');
 }
 
 
 
 async function loadFacultyTimetable() {
-    const container = document.getElementById(
-        "facultyTimetableContainer"
-    );
-
-    if (!container) return;
-
-    container.textContent = "Loading your timetable...";
-
-    try {
-        const response = await fetch("/api/faculty/timetable");
-
-        if (!response.ok) {
-            throw new Error(`HTTP error: ${response.status}`);
-        }
-
-        const entries = await response.json();
-
-        if (entries.length === 0) {
-            container.textContent = "No timetable entries found.";
-            return;
-        }
-
-        const periods = [
-            { number: 1, time: "8:30–9:15" },
-            { number: 2, time: "9:15–10:00" },
-            { number: 3, time: "10:00–10:45" },
-            { number: 4, time: "11:00–11:45" },
-            { number: 5, time: "11:45–12:30" },
-            { number: 6, time: "12:30–1:15" },
-            { number: 7, time: "2:00–2:45" },
-            { number: 8, time: "2:45–3:30" },
-            { number: 9, time: "3:45–4:35" }
-        ];
-
-        const days = [
-            "Monday",
-            "Tuesday",
-            "Wednesday",
-            "Thursday",
-            "Friday",
-            "Saturday"
-        ];
-
-        const table = document.createElement("table");
-        table.className = "dashboard-timetable faculty-weekly-timetable";
-
-        const thead = document.createElement("thead");
-
-        const timeRow = document.createElement("tr");
-        const dayHeading = document.createElement("th");
-        dayHeading.textContent = "DAY / TIME";
-        timeRow.appendChild(dayHeading);
-
-        periods.forEach(period => {
-            const th = document.createElement("th");
-            th.textContent = period.time;
-            timeRow.appendChild(th);
-        });
-
-        thead.appendChild(timeRow);
-
-        const periodRow = document.createElement("tr");
-        const hourHeading = document.createElement("th");
-        hourHeading.textContent = "PERIOD";
-        periodRow.appendChild(hourHeading);
-
-        periods.forEach(period => {
-            const th = document.createElement("th");
-            th.textContent = period.number;
-            periodRow.appendChild(th);
-        });
-
-        thead.appendChild(periodRow);
-        table.appendChild(thead);
-
-        const tbody = document.createElement("tbody");
-
-        days.forEach(day => {
-            const row = document.createElement("tr");
-
-            const dayCell = document.createElement("th");
-            dayCell.scope = "row";
-            dayCell.textContent = day.toUpperCase();
-            row.appendChild(dayCell);
-
-            periods.forEach(period => {
-                const cell = document.createElement("td");
-
-                const matchingEntries = entries.filter(entry =>
-                    entry.day_of_week?.toLowerCase() === day.toLowerCase() &&
-                    Number(entry.period_number) === period.number
-                );
-
-                matchingEntries.forEach((entry, index) => {
-                    if (index > 0) {
-                        cell.appendChild(document.createElement("hr"));
-                    }
-
-                    const subject = document.createElement("strong");
-                    subject.textContent = entry.subject_name || "Class";
-                    cell.appendChild(subject);
-
-                    const classInfo = document.createElement("small");
-                    classInfo.textContent =
-                        `Year ${entry.academic_year}, Sem ${entry.semester}, Section ${entry.section}`;
-                    cell.appendChild(classInfo);
-
-                    if (entry.room_number) {
-                        const room = document.createElement("small");
-                        room.textContent = `Room ${entry.room_number}`;
-                        cell.appendChild(room);
-                    }
-                });
-
-                row.appendChild(cell);
-            });
-
-            tbody.appendChild(row);
-        });
-
-        table.appendChild(tbody);
-
-        const wrapper = document.createElement("div");
-        wrapper.className = "faculty-timetable-scroll";
-        wrapper.appendChild(table);
-
-        container.replaceChildren(wrapper);
-
-    } catch (error) {
-        console.error("Faculty timetable loading error:", error);
-        container.textContent =
-            "Unable to load your timetable. Please try again.";
-    }
+    return fetchAcademicTimetable(document.getElementById('facultyTimetableContainer'),'/api/faculty/timetable','faculty');
 }
 
 
@@ -4535,7 +4282,8 @@ document.addEventListener("submit", async function (event) {
 });
 
 
-function initFacultyAttendance() {
+/* Separate faculty attendance modes */
+function initFacultyAttendance(fixedType) {
     const type = document.getElementById('attendanceType');
     const subject = document.getElementById('attendanceSubject');
     const day = document.getElementById('attendanceDate');
@@ -4544,192 +4292,362 @@ function initFacultyAttendance() {
     const message = document.getElementById('facultyAttendanceMessage');
     const overall = document.getElementById('overallAttendanceFilters');
     const subjectFilters = document.getElementById('subjectAttendanceFilters');
-    if (!type || !subject || !day || !load || !roster || !message) return;
+    if (!type || !subject || !day || !load || !roster || !message || !overall || !subjectFilters) return;
+    const subjectKindLabel=document.createElement('div');
+    subjectKindLabel.setAttribute('aria-live','polite');
+    subject.after(subjectKindLabel);
+    function updateSubjectKindLabel(){
+        const badge=academicSubjectBadge(subject.selectedOptions[0]?.dataset.subjectKind);
+        subjectKindLabel.replaceChildren();
+        if(badge && type.value==='Subject')subjectKindLabel.appendChild(badge);
+    }
+    if (fixedType !== 'Overall' && fixedType !== 'Subject') return;
+    // Retain the existing hidden select as internal state for request/export logic.
+    type.parentElement.hidden = true;
+    type.parentElement.style.display = 'none';
+    type.required = false;
     const root = '/api/faculty/attendance/manage';
-    const statuses = ['Present', 'Absent', 'Leave', 'OD'];
-    let classes = [], epoch = 0, catalogEpoch = 0, busy = false;
-    const field = document.createElement('div');
-    field.style.marginBottom = '15px';
-    field.innerHTML = '<label for="attendanceClass">Assigned class</label><select id="attendanceClass" disabled><option value="">Select attendance type first</option></select>';
-    day.parentElement.before(field);
-    const cls = field.querySelector('select');
-    const now = new Date();
-    now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-    day.value = now.toISOString().slice(0, 10);
-    function options(select, prompt, items) {
+    const statuses = ['Present', 'Absent', 'OD'];
+    const localToday = () => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    };
+    const parse = value => new Date(`${value}T12:00:00Z`);
+    const firstOfMonth = value => parse(`${value.slice(0,7)}-01`);
+    const fmt = (value, opts = {day:'numeric',month:'short',year:'numeric'}) => parse(value).toLocaleDateString('en-IN', {...opts,timeZone:'UTC'});
+    let classes = [], epoch = 0, catalogEpoch = 0, historyEpoch = 0, busy = false;
+    let selected = localToday(), month = firstOfMonth(selected), mode = 'day', rangeStart = null, rangeEnd = null;
+    let recorded = new Set(), historyReady = false, historyError = '', rangeReport = null;
+    let dirty = () => false, applyFilter = () => {};
+    const el = (tag, text, css) => {
+        const node = document.createElement(tag);
+        if (text !== undefined) node.textContent = text;
+        if (css) node.style.cssText = css;
+        return node;
+    };
+    const button = (text, handler, css) => {
+        const b = el('button', text, css); b.type = 'button'; b.className = 'btn btn-outline';
+        b.addEventListener('click', handler); return b;
+    };
+    const options = (select, prompt, items) => {
         select.replaceChildren(new Option(prompt, ''));
         for (const [value, label] of items) select.add(new Option(label, value));
-    }
-    function controls() {
-        type.disabled = day.disabled = busy;
-        subject.disabled = busy || type.value !== 'Subject';
-        cls.disabled = busy || !classes.length;
-        load.disabled = busy || !cls.value || !day.value || (type.value === 'Subject' && !subject.value);
-    }
-    function clear() {
-        epoch++;
-        roster.textContent = 'Load students for the selected class and date.';
-        message.textContent = '';
-        controls();
-    }
-    async function api(url, config) {
-        const response = await fetch(url, config);
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
-        return result;
-    }
-    async function loadClasses() {
-        classes = [];
-        options(cls, 'Loading assigned classes...', []);
-        clear();
-        const requestEpoch = ++catalogEpoch;
-        if (!type.value || (type.value === 'Subject' && !subject.value)) {
-            options(cls, 'Select attendance type and subject', []);
-            controls();
-            return;
-        }
-        const q = new URLSearchParams();
-        if (type.value === 'Subject') q.set('subject_id', subject.value);
-        try {
-            const result = await api(`${root}/classes?${q}`);
-            if (requestEpoch !== catalogEpoch || !roster.isConnected) return;
-            classes = result;
-            options(cls, classes.length ? 'Select assigned class' : 'No assigned classes', classes.map((c, i) => [String(i), `Year ${c.academic_year} | Section ${c.section} | Batch ${c.batch}`]));
-            if (!classes.length) message.textContent = 'No authorized class for this attendance type.';
-            if (classes.length === 1) cls.value = '0';
-        } catch (e) {
-            if (requestEpoch !== catalogEpoch || !roster.isConnected) return;
-            options(cls, 'Unable to load classes', []);
-            message.textContent = e.message;
-        }
-        controls();
-    }
-    type.addEventListener('change', async () => {
-        catalogEpoch++;
-        overall.style.display = type.value === 'Overall' ? 'block' : 'none';
-        subjectFilters.style.display = type.value === 'Subject' ? 'block' : 'none';
-        const info = document.getElementById('advisorClassInfo');
-        if (info) info.textContent = 'Select one assigned class below.';
-        classes = [];
-        options(cls, 'Select assigned class', []);
-        options(subject, 'Select subject', []);
-        clear();
-        if (type.value !== 'Subject') { await loadClasses(); return; }
-        const requestEpoch = ++catalogEpoch;
-        try {
-            const subjects = await api('/api/faculty/subjects');
-            if (requestEpoch !== catalogEpoch || !roster.isConnected) return;
-            options(subject, subjects.length ? 'Select subject' : 'No assigned subjects', subjects.map(s => [String(s.subject_id), `${s.subject_code} - ${s.subject_name}`]));
-        } catch (e) {
-            if (requestEpoch === catalogEpoch && roster.isConnected) message.textContent = e.message;
-        }
-    });
-    subject.addEventListener('change', loadClasses);
-    day.addEventListener('change', clear);
-    cls.addEventListener('change', clear);
-    function popup(text) {
-        if (typeof HTMLDialogElement === 'undefined') { alert(text); return; }
-        const dialog = document.createElement('dialog');
-        dialog.style.cssText = 'padding:24px;border:1px solid #999;border-radius:12px;max-width:90vw';
-        const heading = document.createElement('h3');
-        heading.textContent = text;
-        const close = document.createElement('button');
-        close.type = 'button'; close.className = 'btn btn-primary'; close.textContent = 'OK';
-        close.addEventListener('click', () => dialog.close());
-        dialog.addEventListener('close', () => dialog.remove(), {once:true});
-        dialog.append(heading, close); document.body.append(dialog);
-        if (typeof dialog.showModal === 'function') dialog.showModal();
-        else { dialog.remove(); alert(text); }
-    }
-    async function loadSheet() {
-        if (!cls.value || !day.value || busy) return;
-        const chosen = classes[Number(cls.value)];
-        if (!chosen) return;
-        const selection = {...chosen, attendance_date:day.value};
-        if (type.value === 'Subject') selection.subject_id = Number(subject.value);
-        const query = new URLSearchParams(selection);
-        const requestEpoch = ++epoch;
-        roster.textContent = 'Loading attendance...';
-        message.textContent = '';
-        try {
-            const data = await api(`${root}/sheet?${query}`);
-            if (requestEpoch !== epoch || !roster.isConnected) return;
-            render(data, selection, query);
-        } catch (e) {
-            if (requestEpoch !== epoch || !roster.isConnected) return;
-            roster.textContent = '';
-            message.textContent = e.message;
-        }
-    }
-    function render(data, selection, query) {
-        roster.replaceChildren();
-        const title = document.createElement('h3');
-        title.textContent = `Year ${selection.academic_year} • Section ${selection.section} • ${selection.batch}`;
-        const summary = document.createElement('p');
-        summary.textContent = `${selection.attendance_date} | ${data.status} | ${data.saved_count}/${data.total} recorded`;
-        summary.style.fontWeight = '600';
-        const exportLink = document.createElement('a');
-        exportLink.className = 'btn btn-outline'; exportLink.textContent = 'Open in Excel';
-        exportLink.href = `${root}/export?${query}`;
-        const table = document.createElement('table'); table.className = 'data-table';
-        table.innerHTML = '<thead><tr><th>Register number</th><th>Student name</th><th>Attendance status</th></tr></thead><tbody></tbody>';
-        const tbody = table.querySelector('tbody');
-        const selects = [];
-        let editing = data.saved_count === 0;
-        for (const row of data.rows) {
-            const tr = tbody.insertRow();
-            tr.insertCell().textContent = row.register_no;
-            const profile = document.createElement('button');
-            profile.type = 'button'; profile.className = 'btn btn-outline';
-            profile.dataset.profileId = String(row.student_id); profile.textContent = row.student_name;
-            tr.insertCell().append(profile);
-            const select = document.createElement('select');
-            select.setAttribute('aria-label', `Attendance for ${row.register_no}`);
-            options(select, 'Select status', statuses.map(s => [s,s]));
-            select.value = row.status || ''; select.disabled = !editing;
-            tr.insertCell().append(select);
-            selects.push(select);
-        }
-        const toolbar = document.createElement('div');
-        toolbar.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;margin:15px 0';
-        const all = document.createElement('button'); all.className = 'btn btn-outline'; all.type = 'button'; all.textContent = 'Mark all present';
-        all.addEventListener('click', () => selects.forEach(s => s.value = 'Present'));
-        const save = document.createElement('button'); save.className = 'btn btn-primary'; save.type = 'button';
-        const cancel = document.createElement('button'); cancel.className = 'btn btn-outline'; cancel.type = 'button'; cancel.textContent = 'Cancel changes';
-        cancel.addEventListener('click', loadSheet);
-        function editMode() {
-            selects.forEach(s => s.disabled = !editing || busy);
-            all.hidden = !editing; all.disabled = busy;
-            cancel.hidden = !editing || !data.saved_count; cancel.disabled = busy;
-            save.disabled = busy;
-            save.textContent = !editing ? 'Update Attendance' : data.saved_count ? 'Save changes' : 'Upload Attendance';
-        }
-        save.addEventListener('click', async () => {
-            if (!editing) { editing = true; editMode(); return; }
-            if (selects.some(s => !statuses.includes(s.value))) { message.textContent = 'Select a status for every student.'; return; }
-            if (busy) return;
-            const records = data.rows.map((r,i) => ({student_id:r.student_id, version:r.version, status:selects[i].value}));
-            busy = true; controls(); editMode();
-            message.textContent = 'Saving attendance...';
-            try {
-                const result = await api(`${root}/sheet`, {method:data.saved_count ? 'PATCH' : 'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...selection, records})});
-                if (!roster.isConnected) return;
-                busy = false; controls();
-                await loadSheet();
-                if (!roster.isConnected) return;
-                message.textContent = result.message;
-                popup(result.message);
-            } catch (e) {
-                if (roster.isConnected) message.textContent = e.message;
-            } finally {
-                busy = false; controls(); editMode();
-            }
+    };
+    function api(url, config) {
+        return fetch(url, config).then(async response => {
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+            return result;
         });
-        toolbar.append(exportLink, all, save, cancel);
-        roster.append(title, summary, table, toolbar);
-        editMode();
     }
-    load.addEventListener('click', loadSheet);
+    const field = el('div', undefined, 'margin-bottom:15px;');
+    const classLabel = el('label', 'Assigned class'); classLabel.htmlFor = 'attendanceClass';
+    const cls = el('select'); cls.id = 'attendanceClass';
+    options(cls,'Select attendance type first',[]); field.append(classLabel,cls);
+    day.parentElement.before(field);
+    // A single calendar replaces the old date field, navigation, Load Students button and history panel.
+    day.parentElement.hidden = true; day.parentElement.style.display = 'none'; day.required = false; day.value = selected;
+    load.hidden = true; load.style.display = 'none';
+    const calendar = el('section',undefined,'border:1px solid var(--border,#ddd);border-radius:12px;padding:14px;margin:12px 0;');
+    calendar.setAttribute('aria-label','Attendance calendar');
+    const title = el('h3','Attendance calendar','margin:0 0 12px;');
+    const modeBar = el('div',undefined,'display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;');
+    const single = button('Single day',()=>setMode('day'));
+    const range = button('Date range',()=>setMode('range'));
+    const todayBtn = button('Today',()=>chooseToday());
+    modeBar.append(single,range,todayBtn);
+    const nav = el('div',undefined,'display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;');
+    const prev = button('‹',()=>moveMonth(-1),'padding:6px 12px;min-width:0;'); prev.setAttribute('aria-label','Previous month');
+    const monthLabel = el('strong'); monthLabel.setAttribute('aria-live','polite');
+    const next = button('›',()=>moveMonth(1),'padding:6px 12px;min-width:0;'); next.setAttribute('aria-label','Next month');
+    nav.append(prev,monthLabel,next);
+    const grid = el('div',undefined,'display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;');
+    const legend = el('p','● Recorded attendance   ·   Plain date: not recorded','font-size:12px;margin:10px 0 4px;');
+    const help = el('p',undefined,'font-size:13px;margin:6px 0 0;'); help.setAttribute('role','status');
+    const historyNote = el('p',undefined,'font-size:12px;margin:5px 0 0;color:var(--muted,#666);'); historyNote.setAttribute('role','status');
+    calendar.append(title,modeBar,nav,grid,legend,help,historyNote);
+    field.after(calendar);
+    const filterBar = el('div',undefined,'display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:14px 0;');
+    const searchField = el('div',undefined,'flex:1 1 200px;min-width:0;');
+    const searchLabel = el('label','Find a student'); searchLabel.htmlFor = 'attendanceStudentSearch';
+    const search = el('input'); search.type = 'search'; search.id = 'attendanceStudentSearch'; search.placeholder = 'Roll no. or student name'; search.maxLength = 100;
+    search.style.cssText = 'width:100%;box-sizing:border-box;'; searchField.append(searchLabel,search);
+    const clearSearch = button('Clear',()=>{search.value=''; filterChanged();});
+    filterBar.append(searchField,clearSearch); calendar.after(filterBar);
+    // One export toolbar. The existing monthly + cumulative workbook is still available via Entire history.
+    const exportBar = el('div',undefined,'display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:12px 0;');
+    const exportField = el('div',undefined,'flex:1 1 180px;min-width:0;');
+    const exportLabel = el('label','Export scope'); exportLabel.htmlFor='attendanceExportScope';
+    const exportScope = el('select'); exportScope.id='attendanceExportScope';
+    exportScope.add(new Option('Full workbook + selected period','selection')); exportScope.add(new Option('Entire class history','all'));
+    exportScope.add(new Option('Daily sheet + correction history','daily'));
+    exportScope.value='all';
+    exportField.append(exportLabel,exportScope);
+    const googleLink = el('a','Open in Google Sheets'); googleLink.className='btn btn-outline'; googleLink.target='_blank'; googleLink.rel='noopener noreferrer';
+    const xlsxLink = el('a','Download .xlsx'); xlsxLink.className='btn btn-outline';
+    const exportHint = el('small',undefined,'flex:1 0 100%;color:var(--muted,#666);');
+    exportBar.append(exportField,googleLink,xlsxLink,exportHint); roster.after(exportBar);
+    exportScope.addEventListener('change',updateExports);
+    function chosenClass(){ return cls.value !== '' ? classes[Number(cls.value)] : null; }
+    function paramsForClass(){
+        const chosen = chosenClass(); if (!chosen || (type.value==='Subject' && !subject.value)) return null;
+        const p = new URLSearchParams(chosen);
+        if (type.value==='Subject') p.set('subject_id',subject.value);
+        return p;
+    }
+    function updateExports(){
+        const p = paramsForClass(), term = search.value.trim();
+        const incomplete = mode==='range' && (!rangeStart || !rangeEnd);
+        const dailyAvailable=mode==='day' && !term;
+        exportScope.options[2].disabled=!dailyAvailable;
+        if(exportScope.value==='daily'&&!dailyAvailable)exportScope.value='selection';
+        let ready = Boolean(p) && !busy && (exportScope.value==='all' || !incomplete);
+        exportBar.hidden = !p; exportBar.style.display = p ? 'flex' : 'none';
+        if (ready){
+            if (exportScope.value==='selection'){
+                p.set('start_date',mode==='day'?selected:rangeStart); p.set('end_date',mode==='day'?selected:rangeEnd);
+            }
+            if (term) p.set('search',term);
+            if(exportScope.value==='daily'){p.set('attendance_date',selected);googleLink.href=`${root}/google?${p}`;xlsxLink.href=`${root}/export?${p}`;}
+            else {googleLink.href=`${root}/history/google?${p}`; xlsxLink.href=`${root}/history/export?${p}`;}
+        } else {googleLink.removeAttribute('href');xlsxLink.removeAttribute('href');}
+        for(const link of [googleLink,xlsxLink]){
+            link.setAttribute('aria-disabled',String(!ready)); link.style.opacity=ready?'1':'0.45';
+            link.tabIndex=ready?0:-1;
+        }
+        exportScope.disabled=busy;
+        exportHint.textContent=(exportScope.value==='all'?'Cumulative attendance and full monthly tabs to date.':exportScope.value==='daily'?'Daily sheet with correction history.':'Full cumulative and monthly tabs, plus a Selected Period tab.') + (term?' Student filter applied.':' All students.') + ' Exports use saved records only.';
+    }
+    function matchStudent(row){
+        const term=search.value.trim().toLocaleLowerCase();
+        return !term || String(row.register_no||'').toLocaleLowerCase().includes(term) || String(row.student_name||'').toLocaleLowerCase().includes(term);
+    }
+    function filterChanged(){ applyFilter(); updateExports(); }
+    search.addEventListener('input',filterChanged);
+    function controls(){
+        const has=Boolean(paramsForClass());
+        type.disabled=true; subject.disabled=busy || type.value!=='Subject'; cls.disabled=busy || !classes.length;
+        calendar.hidden=!has; calendar.style.display=has?'block':'none'; filterBar.hidden=!has; filterBar.style.display=has?'flex':'none';
+        [single,range,todayBtn,prev,next,search,clearSearch].forEach(b=>b.disabled=busy || !has);
+        for (const b of grid.querySelectorAll('button')) b.disabled=busy || b.dataset.future==='1';
+        updateExports();
+    }
+    function canLeave(){ return !busy && (!dirty() || confirm('Discard unsaved attendance changes?')); }
+    function clearRoster(text){
+        epoch++; dirty=()=>false; applyFilter=()=>{}; rangeReport=null;
+        roster.textContent=text; message.textContent=''; controls();
+    }
+    function resetHistory(){historyEpoch++; recorded=new Set(); historyReady=false; historyError='';}
+    async function loadHistory(){
+        const p=paramsForClass(); if(!p) return;
+        const token=++historyEpoch;
+        historyError=''; historyNote.textContent='Loading recorded dates…';
+        try{
+            const report=await api(`${root}/history?${p}`);
+            if(token!==historyEpoch || !roster.isConnected) return;
+            recorded=new Set(report.records.map(r=>r.date)); historyReady=true;
+        }catch(e){if(token!==historyEpoch || !roster.isConnected)return;historyError=e.message;}
+        drawCalendar();
+    }
+    function drawCalendar(){
+        const now=localToday();
+        monthLabel.textContent=month.toLocaleDateString('en-IN',{month:'long',year:'numeric',timeZone:'UTC'});
+        single.setAttribute('aria-pressed',String(mode==='day')); range.setAttribute('aria-pressed',String(mode==='range'));
+        single.className=mode==='day'?'btn btn-primary':'btn btn-outline'; range.className=mode==='range'?'btn btn-primary':'btn btn-outline';
+        grid.replaceChildren();
+        for(const name of ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'])grid.append(el('div',name,'font-size:11px;text-align:center;font-weight:600;padding:5px 0;'));
+        for(let i=0;i<(month.getUTCDay()+6)%7;i++)grid.append(el('span'));
+        const y=month.getUTCFullYear(),m=month.getUTCMonth(), last=new Date(Date.UTC(y,m+1,0)).getUTCDate();
+        for(let d=1;d<=last;d++){
+            const iso=`${String(y).padStart(4,'0')}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+            const has=recorded.has(iso), active=mode==='day'?selected===iso:rangeStart===iso||rangeEnd===iso;
+            const inside=mode==='range'&&rangeStart&&rangeEnd&&iso>=rangeStart&&iso<=rangeEnd;
+            const cell=button(String(d),()=>pickDate(iso),'min-width:0;min-height:42px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:3px 0;border:1px solid transparent;border-radius:7px;font-size:13px;box-sizing:border-box;');
+            cell.dataset.date=iso; cell.dataset.future=iso>now?'1':'0'; cell.disabled=busy||iso>now;
+            cell.setAttribute('aria-label',`${fmt(iso)}${has?', attendance recorded':''}${iso===now?', today':''}`); cell.setAttribute('aria-pressed',String(Boolean(active||inside)));
+            if(active){cell.style.background='#185c37';cell.style.color='#fff';cell.style.fontWeight='700';}
+            else if(inside){cell.style.background='#e0f2e5';cell.style.color='#185c37';}
+            else if(has){cell.style.background='#e9f7ee';cell.style.color='#185c37';}
+            else {cell.style.background='transparent';cell.style.color='inherit';}
+            if(iso===now)cell.style.border='1px solid #2563eb';
+            if(iso>now)cell.style.opacity='0.38';
+            if(has)cell.append(el('span',undefined,`height:5px;width:5px;border-radius:50%;background:${active?'white':'#16834b'};`));
+            grid.append(cell);
+        }
+        help.textContent=mode==='day'?`Selected: ${fmt(selected)}${selected===now?' (Today)':''}`:!rangeStart?'Select a start date.':!rangeEnd?`Start: ${fmt(rangeStart)}. Now select the end date (up to 93 days).`:`${fmt(rangeStart)} – ${fmt(rangeEnd)}. Select another date to start a new range.`;
+        historyNote.textContent=historyError?`Recorded-day indicators unavailable: ${historyError}`:historyReady?'':'Loading recorded dates…';
+        controls();
+    }
+    function moveMonth(offset){if(busy)return;month.setUTCMonth(month.getUTCMonth()+offset);drawCalendar();}
+    function setMode(value){
+        if(mode===value || !canLeave())return;
+        mode=value;rangeStart=rangeEnd=null;
+        if(value==='day'){month=firstOfMonth(selected); drawCalendar(); loadSheet();}
+        else {clearRoster('Select a start and end date on the calendar to view attendance.');drawCalendar();}
+    }
+    function chooseToday(){
+        if(!canLeave())return; mode='day'; rangeStart=rangeEnd=null; selected=localToday(); day.value=selected; month=firstOfMonth(selected); drawCalendar(); loadSheet();
+    }
+    function pickDate(iso){
+        if(iso>localToday()||busy)return;
+        if(mode==='day'){
+            if(iso===selected && roster.querySelector('table')) return;
+            if(!canLeave())return;
+            selected=iso;day.value=iso;drawCalendar();loadSheet();return;
+        }
+        if(!rangeStart||rangeEnd){rangeStart=iso;rangeEnd=null;clearRoster('Select the end date to view attendance.');drawCalendar();return;}
+        const a=iso<rangeStart?iso:rangeStart,b=iso<rangeStart?rangeStart:iso;
+        if((parse(b)-parse(a))/86400000>=93){message.textContent='Choose a range of no more than 93 days.';return;}
+        rangeStart=a;rangeEnd=b;drawCalendar();loadRange();
+    }
+    function classSelected(){
+        resetHistory();mode='day';rangeStart=rangeEnd=null;selected=localToday();day.value=selected;month=firstOfMonth(selected);
+        search.value='';exportScope.value='selection';clearRoster('Select an assigned class to view attendance.');
+        if(!paramsForClass())return;
+        drawCalendar();loadHistory();loadSheet();
+    }
+    let lastType=type.value,lastSubject=subject.value,lastClass=cls.value;
+    async function loadClasses(){
+        resetHistory();classes=[];options(cls,'Loading assigned classes…',[]);lastClass='';clearRoster('Select an assigned class to view attendance.');
+        const token=++catalogEpoch;
+        if(!type.value || (type.value==='Subject'&&!subject.value)){options(cls,'Select attendance type and subject',[]);controls();return;}
+        const q=new URLSearchParams();if(type.value==='Subject')q.set('subject_id',subject.value);
+        try{
+            const result=await api(`${root}/classes?${q}`);
+            if(token!==catalogEpoch||!roster.isConnected)return;
+            classes=result;options(cls,classes.length?'Select assigned class':'No assigned classes',classes.map((c,i)=>[String(i),`Year ${c.academic_year} | Section ${c.section} | Batch ${c.batch}`]));
+            if(!classes.length)message.textContent='No authorized class for this attendance type.';
+            if(classes.length===1){cls.value='0';lastClass='0';classSelected();}
+        }catch(e){if(token!==catalogEpoch||!roster.isConnected)return;options(cls,'Unable to load classes',[]);message.textContent=e.message;}
+        controls();
+    }
+    type.addEventListener('change',async()=>{
+        if(!canLeave()){type.value=lastType;return;}lastType=type.value;resetHistory();catalogEpoch++;
+        overall.style.display=type.value==='Overall'?'block':'none';subjectFilters.style.display=type.value==='Subject'?'block':'none';
+        const info=document.getElementById('advisorClassInfo');if(info)info.textContent='Select an assigned class.';
+        classes=[];options(cls,'Select assigned class',[]);lastClass='';options(subject,'Select subject',[]);lastSubject='';updateSubjectKindLabel();clearRoster('Select a class to view attendance.');
+        if(type.value!=='Subject'){await loadClasses();return;}
+        const token=++catalogEpoch;
+        try{const subjects=await api('/api/faculty/attendance/subjects');if(token!==catalogEpoch||!roster.isConnected)return;options(subject,subjects.length?'Select subject':'No assigned subjects',subjects.map(s=>[String(s.subject_id),`${s.subject_name} | ${s.department_code || s.subject_code} | Sem ${s.semester}${s.subject_type ? " | " + s.subject_type : ""} (${s.subject_code})`]));
+            const subjectKinds=new Map(subjects.map(s=>[String(s.subject_id),s.subject_type]));
+            for(const option of subject.options){option.dataset.subjectKind=subjectKinds.get(option.value)||'';}
+            updateSubjectKindLabel();}
+        catch(e){if(token===catalogEpoch&&roster.isConnected)message.textContent=e.message;}
+    });
+    subject.addEventListener('change',()=>{if(!canLeave()){subject.value=lastSubject;updateSubjectKindLabel();return;}lastSubject=subject.value;updateSubjectKindLabel();loadClasses();});
+    cls.addEventListener('change',()=>{if(!canLeave()){cls.value=lastClass;return;}lastClass=cls.value;classSelected();});
+    function popup(text){
+        if(typeof HTMLDialogElement==='undefined'){alert(text);return;}
+        const dialog=el('dialog',undefined,'padding:24px;border:1px solid #999;border-radius:12px;max-width:90vw;');
+        const close=button('OK',()=>dialog.close());close.className='btn btn-primary';
+        dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.append(el('h3',text),close);document.body.append(dialog);
+        if(typeof dialog.showModal==='function')dialog.showModal();else{dialog.remove();alert(text);}
+    }
+    function newTable(labels){
+        const table=el('table');table.className='data-table';table.style.cssText='width:100%;min-width:0;';
+        const tr=table.createTHead().insertRow();for(const label of labels)tr.append(el('th',label,'white-space:normal;'));
+        table.createTBody();return table;
+    }
+    function wrapped(table){const wrap=el('div',undefined,'overflow-x:auto;max-width:100%;');wrap.append(table);return wrap;}
+    function studentCell(row){
+        const cell=el('div');const profile=button(row.student_name,()=>{});profile.dataset.profileId=String(row.student_id);profile.style.cssText='padding:7px 10px;white-space:normal;';
+        cell.append(profile);return cell;
+    }
+    function statusCell(cell,status){
+        cell.textContent=status||'—';
+        if(status==='Present')cell.style.color='#17613a';else if(status==='Absent')cell.style.color='#a22626';else if(status==='OD')cell.style.color='#1d4c87';
+        if(status)cell.style.fontWeight='600';
+    }
+    async function loadSheet(){
+        const p=paramsForClass();if(!p||busy||mode!=='day')return;
+        const selection={...chosenClass(),attendance_date:selected};if(type.value==='Subject')selection.subject_id=Number(subject.value);
+        clearRoster('Loading attendance…');const token=epoch;
+        try{const data=await api(`${root}/sheet?${new URLSearchParams(selection)}`);if(token!==epoch||!roster.isConnected)return;renderDay(data,selection);}
+        catch(e){if(token!==epoch||!roster.isConnected)return;roster.textContent='';message.textContent=e.message;}
+    }
+    function renderDay(data,selection){
+        roster.replaceChildren();
+        const heading=el('h3',`${fmt(selection.attendance_date)} · ${data.status}`);
+        const summary=el('p',`${data.saved_count}/${data.total} recorded`,'font-weight:600;');
+        const count=el('p',undefined,'font-size:12px;color:var(--muted,#666);');
+        const table=newTable(['Register number','Student name','Attendance status']);
+        const selects=[], rows=[];let editing=data.saved_count===0;
+        for(const row of data.rows){
+            const tr=table.tBodies[0].insertRow();tr.insertCell().textContent=row.register_no;tr.insertCell().append(studentCell(row));
+            const select=el('select');select.setAttribute('aria-label',`Attendance for ${row.register_no}`);options(select,'Select status',statuses.map(s=>[s,s]));
+            select.value=row.status||'';tr.insertCell().append(select);selects.push(select);rows.push({tr,row});
+        }
+        dirty=()=>editing&&selects.some((s,i)=>s.value!==(data.rows[i].status||''));
+        const toolbar=el('div',undefined,'display:flex;gap:10px;flex-wrap:wrap;margin:15px 0;');
+        const all=button('Mark all students present',()=>{
+            if(search.value.trim()&&!confirm('Mark every student in this class present, including hidden students?'))return;
+            selects.forEach(s=>s.value='Present');
+        });
+        const save=button('Upload Attendance',()=>saveChanges());save.className='btn btn-primary';
+        const cancel=button('Cancel changes',()=>loadSheet());
+        function editMode(){selects.forEach(s=>s.disabled=!editing||busy);all.hidden=!editing;all.disabled=busy;cancel.hidden=!editing;cancel.disabled=busy;save.disabled=busy;save.textContent=!editing?'Update Attendance':data.saved_count?'Save changes':'Upload Attendance';}
+        applyFilter=()=>{
+            let n=0;for(const {tr,row} of rows){const visible=matchStudent(row);tr.hidden=!visible;tr.style.display=visible?'':'none';if(visible)n++;}
+            count.textContent=`Showing ${n} of ${rows.length} students.` + (search.value.trim()?' Saving still applies to the full class.':'');
+        };
+        async function saveChanges(){
+            if(!editing){editing=true;editMode();return;}
+            if(busy)return;
+            if(selects.some(s=>!statuses.includes(s.value))){message.textContent='Select a status for every student, including any hidden by the search.';return;}
+            const records=data.rows.map((r,i)=>({student_id:r.student_id,version:r.version,status:selects[i].value}));
+            busy=true;controls();editMode();message.textContent='Saving attendance…';
+            try{
+                const result=await api(`${root}/sheet`,{method:data.saved_count?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...selection,records})});
+                if(!roster.isConnected)return;
+                dirty=()=>false;busy=false;controls();const refresh=loadSheet();const refreshedEpoch=epoch;loadHistory();await refresh;
+                if(!roster.isConnected||epoch!==refreshedEpoch)return;message.textContent=result.message;popup(result.message);
+            }catch(e){if(roster.isConnected)message.textContent=e.message;}
+            finally{busy=false;controls();editMode();}
+        }
+        toolbar.append(all,save,cancel);roster.append(heading,summary,count,wrapped(table),toolbar);editMode();applyFilter();controls();
+    }
+    async function loadRange(){
+        const p=paramsForClass();if(!p||!rangeStart||!rangeEnd||mode!=='range')return;
+        p.set('start_date',rangeStart);p.set('end_date',rangeEnd);
+        clearRoster('Loading attendance for selected range…');const token=epoch;
+        try{const report=await api(`${root}/history?${p}`);if(token!==epoch||!roster.isConnected)return;rangeReport=report;renderRange();}
+        catch(e){if(token!==epoch||!roster.isConnected)return;roster.textContent='';message.textContent=e.message;}
+    }
+    function renderRange(){
+        if(!rangeReport)return;
+        const report=rangeReport;roster.replaceChildren();
+        roster.append(el('h3',`${fmt(rangeStart)} – ${fmt(rangeEnd)}`));
+        const summary=el('p');const note=el('p','Blank dates are not absences. Range reports are read-only; select a single day to edit.','font-size:12px;color:var(--muted,#666);');
+        const body=el('div');roster.append(summary,note,body);
+        applyFilter=()=>{
+            body.replaceChildren();
+            const students=report.students.filter(matchStudent), ids=new Set(students.map(s=>s.student_id));
+            const entries=report.records.filter(r=>ids.has(r.student_id));
+            const dates=Array.from(new Set(report.records.map(r=>r.date))).sort();
+            const counts={Present:0,Absent:0,OD:0};for(const r of entries)if(Object.hasOwn(counts,r.status))counts[r.status]++;
+            summary.textContent=`${students.length} of ${report.students.length} students · ${entries.length} recorded · ${counts.Present} present · ${counts.Absent} absent · ${counts.OD} OD`;
+            const invalid=entries.length-counts.Present-counts.Absent-counts.OD;if(invalid)summary.textContent+=` · ${invalid} invalid status record(s)`;
+            if(!students.length){body.append(el('p','No students match this search.'));return;}
+            if(!entries.length)body.append(el('p','No saved attendance for this selection.'));
+            const byStudent=new Map(),byDay=new Map();for(const r of entries){if(!byStudent.has(r.student_id))byStudent.set(r.student_id,[]);byStudent.get(r.student_id).push(r);byDay.set(`${r.student_id}|${r.date}`,r.status);}
+            const totals=newTable(['Roll no. / Name','Recorded','Present','Absent','OD','Att. %']);
+            for(const s of students){
+                const rs=byStudent.get(s.student_id)||[], row=totals.tBodies[0].insertRow();const ident=row.insertCell();ident.append(studentCell(s),el('small',s.register_no,'display:block;margin-top:4px;'));
+                const p=rs.filter(r=>r.status==='Present').length,a=rs.filter(r=>r.status==='Absent').length,o=rs.filter(r=>r.status==='OD').length;
+                for(const value of [rs.length,p,a,o,rs.length?`${(100*p/rs.length).toFixed(1)}%`:'—'])row.insertCell().textContent=String(value);
+            }
+            body.append(wrapped(totals));
+            if(dates.length){
+                const detail=el('details',undefined,'margin-top:16px;');detail.append(el('summary','View day-by-day attendance','cursor:pointer;font-weight:600;'));
+                const matrix=newTable(['Roll no. / Name',...dates.map(d=>fmt(d,{day:'numeric',month:'short',year:'2-digit'}))]);matrix.style.minWidth=`${Math.max(400,180+dates.length*90)}px`;
+                for(const s of students){const row=matrix.tBodies[0].insertRow();row.insertCell().textContent=`${s.register_no} · ${s.student_name}`;for(const d of dates)statusCell(row.insertCell(),byDay.get(`${s.student_id}|${d}`));}
+                detail.append(wrapped(matrix));body.append(detail);
+            }
+        };applyFilter();controls();
+    }
+    clearRoster(fixedType === 'Subject' ? 'Select a subject and assigned class to begin.' : 'Select an assigned class to begin.');
+    type.value = fixedType;
+    type.dispatchEvent(new Event('change'));
     controls();
 }
 
