@@ -10,6 +10,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from config import Config
 from routes.auth import auth
 from routes.accounts import accounts
+from routes.attendance_management import attendance_management
 from routes.academics import (
     academics, _advisor_classes, _class_filter, teaching_classes, visible_material
 )
@@ -40,6 +41,7 @@ db.init_app(app)
 app.register_blueprint(auth)
 app.register_blueprint(accounts)
 app.register_blueprint(academics)
+app.register_blueprint(attendance_management)
 
 @app.errorhandler(413)
 def upload_too_large(error):
