@@ -14,9 +14,10 @@ venv/
 # Logs
 *.log
 
-# Local databases and dumps. Keep the reviewed schema in source control.
+# Local databases and dumps. Keep the reviewed schema and migrations in source control.
 *.sql
 !/edusphere_schema.sql
+!/migrations/*.sql
 *.sql.gz
 *.sql.zip
 *.dump

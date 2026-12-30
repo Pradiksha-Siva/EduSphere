@@ -50,3 +50,23 @@ class Attendance(db.Model):
         "Staff",
         back_populates="attendance_records"
     )
+
+
+class AttendanceChange(db.Model):
+    __tablename__ = "attendance_change"
+
+    change_id = db.Column(db.Integer, primary_key=True)
+    attendance_id = db.Column(
+        db.Integer,
+        db.ForeignKey("attendance.attendance_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    previous_status = db.Column(db.Enum("Present", "Absent", "Leave", "OD"))
+    new_status = db.Column(db.Enum("Present", "Absent", "Leave", "OD"), nullable=False)
+    changed_by = db.Column(
+        db.Integer,
+        db.ForeignKey("staff.staff_id", ondelete="SET NULL"),
+        index=True,
+    )
+    changed_at = db.Column(db.DateTime, nullable=False)

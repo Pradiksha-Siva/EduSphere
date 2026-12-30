@@ -15,6 +15,7 @@ from routes.academics import (
     academics, _advisor_classes, _class_filter, teaching_classes, visible_material
 )
 from extensions import db
+from routes.academic_plan_ui import timetable_payload, active_attendance_subjects
 from datetime import date, datetime
 from sqlalchemy import and_, false, or_
 from models import (
@@ -362,23 +363,8 @@ def get_timetable():
         .all()
     )
 
-    timetable_data = []
+    return jsonify(timetable_payload(timetable_entries, combine=False))
 
-    for entry in timetable_entries:
-        timetable_data.append({
-            "day_of_week": entry.day_of_week,
-            "period_number": entry.period_number,
-            "start_time": entry.start_time.strftime("%H:%M"),
-            "end_time": entry.end_time.strftime("%H:%M"),
-            "subject_name": entry.subject.subject_name,
-            "staff_name": (
-                entry.staff.staff_name
-                if entry.staff else None
-            ),
-            "room_number": entry.room_number
-        })
-
-    return jsonify(timetable_data)
 
 @app.route("/api/faculty/timetable")
 def get_faculty_timetable():
@@ -403,25 +389,7 @@ def get_faculty_timetable():
         .all()
     )
 
-    timetable_data = []
-
-    for entry in timetable_entries:
-        timetable_data.append({
-            "day_of_week": entry.day_of_week,
-            "period_number": entry.period_number,
-            "start_time": entry.start_time.strftime("%H:%M"),
-            "end_time": entry.end_time.strftime("%H:%M"),
-            "subject_name": (
-                entry.subject.subject_name
-                if entry.subject else None
-            ),
-            "academic_year": entry.academic_year,
-            "semester": entry.semester,
-            "section": entry.section,
-            "room_number": entry.room_number
-        })
-
-    return jsonify(timetable_data)
+    return jsonify(timetable_payload(timetable_entries, combine=True))
 
 
 @app.route("/api/faculty/department-timetables")
@@ -454,29 +422,18 @@ def get_department_timetables():
         .all()
     )
 
-    timetable_data = []
+    return jsonify(timetable_payload(timetable_entries, combine=False))
 
-    for entry in timetable_entries:
-        timetable_data.append({
-            "day_of_week": entry.day_of_week,
-            "period_number": entry.period_number,
-            "start_time": entry.start_time.strftime("%H:%M"),
-            "end_time": entry.end_time.strftime("%H:%M"),
-            "subject_name": (
-                entry.subject.subject_name
-                if entry.subject else None
-            ),
-            "staff_name": (
-                entry.staff.staff_name
-                if entry.staff else None
-            ),
-            "academic_year": entry.academic_year,
-            "semester": entry.semester,
-            "section": entry.section,
-            "room_number": entry.room_number
-        })
 
-    return jsonify(timetable_data)
+@app.route("/api/faculty/attendance/subjects")
+def get_active_attendance_subjects():
+    if session.get("user_role") != "faculty":
+        return jsonify({"error": "Faculty login required"}), 403
+    staff_id = session.get("user_id")
+    if not staff_id or not db.session.get(Staff, staff_id):
+        return jsonify({"error": "Faculty login required"}), 403
+    return jsonify(active_attendance_subjects(staff_id))
+
 
 @app.route("/api/faculty/subjects")
 def get_faculty_subjects():
@@ -670,7 +627,7 @@ def _save_attendance(subject_mode):
     except (ValueError, TypeError):
         return jsonify({"error": "Invalid attendance date."}), 400
 
-    valid_statuses = {"Present", "Absent", "Leave", "OD"}
+    valid_statuses = {"Present", "Absent", "OD"}
     student_ids = set()
 
     for item in records:
@@ -1621,7 +1578,7 @@ def get_attendance():
                 if record.attendance_date
                 else None
             ),
-            "status": record.status
+            "status": "Absent" if record.status == "Leave" else record.status
         })
 
     return jsonify({

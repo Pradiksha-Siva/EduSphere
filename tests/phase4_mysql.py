@@ -27,8 +27,8 @@ def private_app():
         raise RuntimeError("Requires Windows MySQL 8 and netstat")
     schema = (ROOT / "edusphere_schema.sql").read_text(encoding="utf-8")
     statements = [s.strip() for s in re.sub(r"(?m)^--.*", "", schema).split(";") if s.strip()]
-    if len(statements) != 19 or not all(s.startswith("CREATE TABLE ") for s in statements):
-        raise RuntimeError("Expected only the 19 table definitions")
+    if len(statements) != 21 or not all(s.startswith("CREATE TABLE ") for s in statements):
+        raise RuntimeError("Expected only the 21 table definitions")
     with tempfile.TemporaryDirectory(prefix="EduSphere-phase4-") as temp:
         base = Path(temp).resolve()
         data = base / "data"
@@ -99,7 +99,7 @@ def private_app():
                 for statement in statements:
                     cursor.execute(statement)
                 cursor.execute("SHOW TABLES")
-                if len(cursor.fetchall()) != 19:
+                if len(cursor.fetchall()) != 21:
                     raise RuntimeError("Unexpected schema")
             with patch.dict(os.environ, DB_HOST="127.0.0.1", DB_PORT=str(port), DB_NAME=name,
                             DB_USER="test_app", DB_PASSWORD=pw, SECRET_KEY=secrets.token_hex(32),
