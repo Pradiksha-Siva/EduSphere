@@ -4536,386 +4536,201 @@ document.addEventListener("submit", async function (event) {
 
 
 function initFacultyAttendance() {
-    const attendanceType = document.getElementById("attendanceType");
-    const overallFilters = document.getElementById("overallAttendanceFilters");
-    const subjectFilters = document.getElementById("subjectAttendanceFilters");
-    const attendanceDate = document.getElementById("attendanceDate");
-    const loadButton = document.getElementById("loadAttendanceStudents");
-
-    if (!attendanceType || !overallFilters || !subjectFilters) {
-        return;
+    const type = document.getElementById('attendanceType');
+    const subject = document.getElementById('attendanceSubject');
+    const day = document.getElementById('attendanceDate');
+    const load = document.getElementById('loadAttendanceStudents');
+    const roster = document.getElementById('facultyAttendanceContainer');
+    const message = document.getElementById('facultyAttendanceMessage');
+    const overall = document.getElementById('overallAttendanceFilters');
+    const subjectFilters = document.getElementById('subjectAttendanceFilters');
+    if (!type || !subject || !day || !load || !roster || !message) return;
+    const root = '/api/faculty/attendance/manage';
+    const statuses = ['Present', 'Absent', 'Leave', 'OD'];
+    let classes = [], epoch = 0, catalogEpoch = 0, busy = false;
+    const field = document.createElement('div');
+    field.style.marginBottom = '15px';
+    field.innerHTML = '<label for="attendanceClass">Assigned class</label><select id="attendanceClass" disabled><option value="">Select attendance type first</option></select>';
+    day.parentElement.before(field);
+    const cls = field.querySelector('select');
+    const now = new Date();
+    now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+    day.value = now.toISOString().slice(0, 10);
+    function options(select, prompt, items) {
+        select.replaceChildren(new Option(prompt, ''));
+        for (const [value, label] of items) select.add(new Option(label, value));
     }
-
-    // Set today's date by default
-    if (attendanceDate) {
-        const today = new Date();
-        today.setMinutes(today.getMinutes() - today.getTimezoneOffset());
-        attendanceDate.value = today.toISOString().split("T")[0];
+    function controls() {
+        type.disabled = day.disabled = busy;
+        subject.disabled = busy || type.value !== 'Subject';
+        cls.disabled = busy || !classes.length;
+        load.disabled = busy || !cls.value || !day.value || (type.value === 'Subject' && !subject.value);
     }
-
-    function clearRoster() {
-        document.getElementById("facultyAttendanceContainer").textContent =
-            "Load students for the selected date and subject.";
-        document.getElementById("facultyAttendanceMessage").textContent = "";
+    function clear() {
+        epoch++;
+        roster.textContent = 'Load students for the selected class and date.';
+        message.textContent = '';
+        controls();
     }
-
-    attendanceDate.addEventListener("change", clearRoster);
-    document.getElementById("attendanceSubject").addEventListener("change", clearRoster);
-
-    // Show the relevant attendance options
-    attendanceType.addEventListener("change", function () {
-        overallFilters.style.display =
-            this.value === "Overall" ? "block" : "none";
-
-        subjectFilters.style.display =
-            this.value === "Subject" ? "block" : "none";
-
-        document.getElementById("facultyAttendanceContainer").innerHTML =
-            "<p>Select an attendance type and date to continue.</p>";
-
-        document.getElementById("facultyAttendanceMessage").textContent = "";
-
-        if (this.value === "Overall") {
-            loadAdvisorClass();
-        } else if (this.value === "Subject") {
-            loadAttendanceSubjects();
-        }
-    });
-
-    if (loadButton) {
-        loadButton.addEventListener("click", function () {
-            if (attendanceType.value === "Overall") {
-                loadOverallAttendanceStudents();
-            } else if (attendanceType.value === "Subject") {
-                loadSubjectAttendanceStudents();
-            } else {
-                alert("Please select an attendance type.");
-            }
-        });
+    async function api(url, config) {
+        const response = await fetch(url, config);
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+        return result;
     }
-}
-async function loadAdvisorClass() {
-    const info = document.getElementById("advisorClassInfo");
-    const message = document.getElementById("facultyAttendanceMessage");
-
-    info.textContent = "Loading assigned class...";
-    message.textContent = "";
-
-    try {
-        const response = await fetch("/api/faculty/attendance/classes");
-
-        if (!response.ok) {
-            throw new Error("Failed to load assigned class.");
-        }
-
-        const classes = await response.json();
-
-        if (!classes.length) {
-            info.textContent = "No class advisor assignment found.";
+    async function loadClasses() {
+        classes = [];
+        options(cls, 'Loading assigned classes...', []);
+        clear();
+        const requestEpoch = ++catalogEpoch;
+        if (!type.value || (type.value === 'Subject' && !subject.value)) {
+            options(cls, 'Select attendance type and subject', []);
+            controls();
             return;
         }
-
-        info.textContent = classes
-            .map(item =>
-                `Batch ${item.batch}, Year ${item.academic_year}, Section ${item.section}`
-            )
-            .join(", ");
-
-    } catch (error) {
-        console.error("Error loading advisor class:", error);
-        info.textContent = "Unable to load assigned class.";
-    }
-}
-async function loadAttendanceSubjects() {
-    const dropdown = document.getElementById("attendanceSubject");
-    const message = document.getElementById("facultyAttendanceMessage");
-
-    dropdown.innerHTML = '<option value="">Loading subjects...</option>';
-    message.textContent = "";
-
-    try {
-        const response = await fetch("/api/faculty/subjects");
-
-        if (!response.ok) {
-            throw new Error("Failed to load subjects.");
-        }
-
-        const subjects = await response.json();
-
-        dropdown.innerHTML =
-            '<option value="">Select a subject</option>';
-
-        if (subjects.length === 0) {
-            dropdown.innerHTML =
-                '<option value="">No assigned subjects found</option>';
-            return;
-        }
-
-        subjects.forEach(subject => {
-            const option = document.createElement("option");
-
-            option.value = subject.subject_id;
-            option.textContent =
-                `${subject.subject_code} - ${subject.subject_name}`;
-
-            dropdown.appendChild(option);
-        });
-
-    } catch (error) {
-        console.error("Error loading attendance subjects:", error);
-
-        dropdown.innerHTML =
-            '<option value="">Unable to load subjects</option>';
-    }
-}
-async function loadOverallAttendanceStudents() {
-    const date = document.getElementById("attendanceDate").value;
-    const container = document.getElementById("facultyAttendanceContainer");
-    const message = document.getElementById("facultyAttendanceMessage");
-
-    if (!date) {
-        message.textContent = "Please select an attendance date.";
-        return;
-    }
-
-    const loading = document.createElement("p");
-    loading.textContent = "Loading students...";
-    container.replaceChildren(loading);
-    message.textContent = "";
-
-    try {
-        const response = await fetch(
-            `/api/faculty/attendance/students?date=${encodeURIComponent(date)}`
-        );
-
-        const students = await response.json();
-        // A new request or a changed filter replaces this loading indicator.
-        if (!container.contains(loading)) return;
-        if (!response.ok) {
-            message.textContent = students.error || "Failed to load students.";
-            container.textContent = "";
-            return;
-        }
-
-        if (!students.length) {
-            container.innerHTML = "<p>No students found for your assigned class.</p>";
-            return;
-        }
-
-        container.innerHTML = `
-    <h3>Overall Class Attendance</h3>
-    <p>Attendance Date: ${date}</p>
-
-    <div style="margin: 15px 0;">
-        <input
-            type="text"
-            id="overallAttendanceSearch"
-            placeholder="Search by register number..."
-            autocomplete="off"
-            style="width: 100%; max-width: 350px; padding: 10px;"
-        >
-    </div>
-
-    <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Register Number</th>
-                        <th>Student Name</th>
-                        <th>Batch / Year / Section</th>
-                        <th>Attendance Status</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${students.map(student => `
-                        <tr>
-                            <td>${escapeHTML(student.register_no)}</td>
-                            <td><button type="button" class="btn btn-outline"
-                                data-profile-id="${Number(student.student_id)}">${escapeHTML(student.student_name)}</button></td>
-                            <td>${escapeHTML(student.batch)} / ${student.academic_year} / ${escapeHTML(student.section)}</td>
-                            <td>
-                                <select
-                                    class="overall-attendance-status"
-                                    data-student-id="${student.student_id}">
-                                    <option value="Present">Present</option>
-                                    <option value="Absent">Absent</option>
-                                    <option value="Leave">Leave</option>
-                                    <option value="OD">OD</option>
-                                </select>
-                            </td>
-                        </tr>
-                    `).join("")}
-                </tbody>
-            </table>
-
-            <button
-                type="button"
-                class="btn btn-primary"
-                id="saveOverallAttendance"
-                style="margin-top:15px;">
-                Save Overall Attendance
-            </button>
-        `;
-        const searchInput = document.getElementById("overallAttendanceSearch");
-
-searchInput.addEventListener("input", function () {
-    const searchValue = this.value.trim().toLowerCase();
-
-    const rows = container.querySelectorAll("tbody tr");
-
-    rows.forEach(row => {
-        const registerNo = row.cells[0].textContent.toLowerCase();
-
-        row.style.display = registerNo.includes(searchValue)
-            ? ""
-            : "none";
-    });
-});
-        bindAttendanceSave(container, message, date);
-
-    } catch (error) {
-        if (!container.contains(loading)) return;
-        container.innerHTML = "<p>Unable to load students.</p>";
-    }
-}
-async function loadSubjectAttendanceStudents() {
-    const subjectId = document.getElementById("attendanceSubject").value;
-    const date = document.getElementById("attendanceDate").value;
-    const container = document.getElementById("facultyAttendanceContainer");
-    const message = document.getElementById("facultyAttendanceMessage");
-
-    if (!subjectId) {
-        message.textContent = "Please select a subject.";
-        return;
-    }
-
-    if (!date) {
-        message.textContent = "Please select an attendance date.";
-        return;
-    }
-
-    const loading = document.createElement("p");
-    loading.textContent = "Loading students...";
-    container.replaceChildren(loading);
-    message.textContent = "";
-
-    try {
-        const params = new URLSearchParams({
-            subject_id: subjectId,
-            date: date
-        });
-
-        const response = await fetch(
-            `/api/faculty/attendance/students?${params.toString()}`
-        );
-
-        const students = await response.json();
-        // A new request or a changed filter replaces this loading indicator.
-        if (!container.contains(loading)) return;
-        if (!response.ok) {
-            message.textContent = students.error || "Failed to load students.";
-            container.textContent = "";
-            return;
-        }
-
-        if (!students.length) {
-            container.innerHTML = "<p>No students found for this subject.</p>";
-            return;
-        }
-
-        container.innerHTML = `
-            <h3>Subject-wise Attendance</h3>
-            <p>Attendance Date: ${date}</p>
-
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Register Number</th>
-                        <th>Student Name</th>
-                        <th>Batch / Year / Section</th>
-                        <th>Attendance Status</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${students.map(student => `
-                        <tr>
-                            <td>${escapeHTML(student.register_no)}</td>
-                            <td><button type="button" class="btn btn-outline"
-                                data-profile-id="${Number(student.student_id)}">${escapeHTML(student.student_name)}</button></td>
-                            <td>${escapeHTML(student.batch)} / ${student.academic_year} / ${escapeHTML(student.section)}</td>
-                            <td>
-                                <select
-                                    class="subject-attendance-status"
-                                    data-student-id="${student.student_id}">
-                                    <option value="Present">Present</option>
-                                    <option value="Absent">Absent</option>
-                                    <option value="Leave">Leave</option>
-                                    <option value="OD">OD</option>
-                                </select>
-                            </td>
-                        </tr>
-                    `).join("")}
-                </tbody>
-            </table>
-
-            <button
-                type="button"
-                class="btn btn-primary"
-                id="saveSubjectAttendance"
-                style="margin-top:15px;">
-                Save Subject Attendance
-            </button>
-        `;
-        bindAttendanceSave(container, message, date, Number(subjectId));
-
-    } catch (error) {
-        if (!container.contains(loading)) return;
-        container.innerHTML = "<p>Unable to load students.</p>";
-    }
-}
-
-function bindAttendanceSave(container, message, date, subjectId = null) {
-    const mode = subjectId === null ? "overall" : "subject";
-    const button = container.querySelector(
-        subjectId === null ? "#saveOverallAttendance" : "#saveSubjectAttendance"
-    );
-    button.addEventListener("click", async function () {
-        const records = Array.from(
-            container.querySelectorAll(`.${mode}-attendance-status`)
-        ).map(select => ({
-            student_id: Number(select.dataset.studentId),
-            status: select.value
-        }));
-
-        if (!records.length) {
-            message.textContent = "No attendance records to save.";
-            return;
-        }
-
-        button.disabled = true;
-        message.textContent = "Saving attendance...";
-        const payload = { attendance_date: date, records };
-        if (subjectId !== null) {
-            payload.subject_id = subjectId;
-        }
-
+        const q = new URLSearchParams();
+        if (type.value === 'Subject') q.set('subject_id', subject.value);
         try {
-            const response = await fetch(`/api/faculty/attendance/${mode}`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
-            });
-            const result = await response.json();
-            if (!container.contains(button)) return;
-            if (!response.ok) {
-                throw new Error(result.error || "Failed to save attendance.");
-            }
-            message.textContent = `${result.message} (${result.saved_count} students)`;
-        } catch (error) {
-            if (!container.contains(button)) return;
-            message.textContent = error.message;
-            button.disabled = false;
+            const result = await api(`${root}/classes?${q}`);
+            if (requestEpoch !== catalogEpoch || !roster.isConnected) return;
+            classes = result;
+            options(cls, classes.length ? 'Select assigned class' : 'No assigned classes', classes.map((c, i) => [String(i), `Year ${c.academic_year} | Section ${c.section} | Batch ${c.batch}`]));
+            if (!classes.length) message.textContent = 'No authorized class for this attendance type.';
+            if (classes.length === 1) cls.value = '0';
+        } catch (e) {
+            if (requestEpoch !== catalogEpoch || !roster.isConnected) return;
+            options(cls, 'Unable to load classes', []);
+            message.textContent = e.message;
+        }
+        controls();
+    }
+    type.addEventListener('change', async () => {
+        catalogEpoch++;
+        overall.style.display = type.value === 'Overall' ? 'block' : 'none';
+        subjectFilters.style.display = type.value === 'Subject' ? 'block' : 'none';
+        const info = document.getElementById('advisorClassInfo');
+        if (info) info.textContent = 'Select one assigned class below.';
+        classes = [];
+        options(cls, 'Select assigned class', []);
+        options(subject, 'Select subject', []);
+        clear();
+        if (type.value !== 'Subject') { await loadClasses(); return; }
+        const requestEpoch = ++catalogEpoch;
+        try {
+            const subjects = await api('/api/faculty/subjects');
+            if (requestEpoch !== catalogEpoch || !roster.isConnected) return;
+            options(subject, subjects.length ? 'Select subject' : 'No assigned subjects', subjects.map(s => [String(s.subject_id), `${s.subject_code} - ${s.subject_name}`]));
+        } catch (e) {
+            if (requestEpoch === catalogEpoch && roster.isConnected) message.textContent = e.message;
         }
     });
+    subject.addEventListener('change', loadClasses);
+    day.addEventListener('change', clear);
+    cls.addEventListener('change', clear);
+    function popup(text) {
+        if (typeof HTMLDialogElement === 'undefined') { alert(text); return; }
+        const dialog = document.createElement('dialog');
+        dialog.style.cssText = 'padding:24px;border:1px solid #999;border-radius:12px;max-width:90vw';
+        const heading = document.createElement('h3');
+        heading.textContent = text;
+        const close = document.createElement('button');
+        close.type = 'button'; close.className = 'btn btn-primary'; close.textContent = 'OK';
+        close.addEventListener('click', () => dialog.close());
+        dialog.addEventListener('close', () => dialog.remove(), {once:true});
+        dialog.append(heading, close); document.body.append(dialog);
+        if (typeof dialog.showModal === 'function') dialog.showModal();
+        else { dialog.remove(); alert(text); }
+    }
+    async function loadSheet() {
+        if (!cls.value || !day.value || busy) return;
+        const chosen = classes[Number(cls.value)];
+        if (!chosen) return;
+        const selection = {...chosen, attendance_date:day.value};
+        if (type.value === 'Subject') selection.subject_id = Number(subject.value);
+        const query = new URLSearchParams(selection);
+        const requestEpoch = ++epoch;
+        roster.textContent = 'Loading attendance...';
+        message.textContent = '';
+        try {
+            const data = await api(`${root}/sheet?${query}`);
+            if (requestEpoch !== epoch || !roster.isConnected) return;
+            render(data, selection, query);
+        } catch (e) {
+            if (requestEpoch !== epoch || !roster.isConnected) return;
+            roster.textContent = '';
+            message.textContent = e.message;
+        }
+    }
+    function render(data, selection, query) {
+        roster.replaceChildren();
+        const title = document.createElement('h3');
+        title.textContent = `Year ${selection.academic_year} • Section ${selection.section} • ${selection.batch}`;
+        const summary = document.createElement('p');
+        summary.textContent = `${selection.attendance_date} | ${data.status} | ${data.saved_count}/${data.total} recorded`;
+        summary.style.fontWeight = '600';
+        const exportLink = document.createElement('a');
+        exportLink.className = 'btn btn-outline'; exportLink.textContent = 'Open in Excel';
+        exportLink.href = `${root}/export?${query}`;
+        const table = document.createElement('table'); table.className = 'data-table';
+        table.innerHTML = '<thead><tr><th>Register number</th><th>Student name</th><th>Attendance status</th></tr></thead><tbody></tbody>';
+        const tbody = table.querySelector('tbody');
+        const selects = [];
+        let editing = data.saved_count === 0;
+        for (const row of data.rows) {
+            const tr = tbody.insertRow();
+            tr.insertCell().textContent = row.register_no;
+            const profile = document.createElement('button');
+            profile.type = 'button'; profile.className = 'btn btn-outline';
+            profile.dataset.profileId = String(row.student_id); profile.textContent = row.student_name;
+            tr.insertCell().append(profile);
+            const select = document.createElement('select');
+            select.setAttribute('aria-label', `Attendance for ${row.register_no}`);
+            options(select, 'Select status', statuses.map(s => [s,s]));
+            select.value = row.status || ''; select.disabled = !editing;
+            tr.insertCell().append(select);
+            selects.push(select);
+        }
+        const toolbar = document.createElement('div');
+        toolbar.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;margin:15px 0';
+        const all = document.createElement('button'); all.className = 'btn btn-outline'; all.type = 'button'; all.textContent = 'Mark all present';
+        all.addEventListener('click', () => selects.forEach(s => s.value = 'Present'));
+        const save = document.createElement('button'); save.className = 'btn btn-primary'; save.type = 'button';
+        const cancel = document.createElement('button'); cancel.className = 'btn btn-outline'; cancel.type = 'button'; cancel.textContent = 'Cancel changes';
+        cancel.addEventListener('click', loadSheet);
+        function editMode() {
+            selects.forEach(s => s.disabled = !editing || busy);
+            all.hidden = !editing; all.disabled = busy;
+            cancel.hidden = !editing || !data.saved_count; cancel.disabled = busy;
+            save.disabled = busy;
+            save.textContent = !editing ? 'Update Attendance' : data.saved_count ? 'Save changes' : 'Upload Attendance';
+        }
+        save.addEventListener('click', async () => {
+            if (!editing) { editing = true; editMode(); return; }
+            if (selects.some(s => !statuses.includes(s.value))) { message.textContent = 'Select a status for every student.'; return; }
+            if (busy) return;
+            const records = data.rows.map((r,i) => ({student_id:r.student_id, version:r.version, status:selects[i].value}));
+            busy = true; controls(); editMode();
+            message.textContent = 'Saving attendance...';
+            try {
+                const result = await api(`${root}/sheet`, {method:data.saved_count ? 'PATCH' : 'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...selection, records})});
+                if (!roster.isConnected) return;
+                busy = false; controls();
+                await loadSheet();
+                if (!roster.isConnected) return;
+                message.textContent = result.message;
+                popup(result.message);
+            } catch (e) {
+                if (roster.isConnected) message.textContent = e.message;
+            } finally {
+                busy = false; controls(); editMode();
+            }
+        });
+        toolbar.append(exportLink, all, save, cancel);
+        roster.append(title, summary, table, toolbar);
+        editMode();
+    }
+    load.addEventListener('click', loadSheet);
+    controls();
 }
 
 document.addEventListener("submit", async function (event) {
