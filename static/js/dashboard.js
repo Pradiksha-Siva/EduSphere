@@ -431,6 +431,7 @@ function loadView(
     if (!viewContainer) {
         return;
     }
+    if (window.PERIOD_ATTENDANCE_ENABLED && window.EduPeriodAttendance && !window.EduPeriodAttendance.canLeave()) return;
 
 
     if (pageTitle) {
@@ -561,7 +562,8 @@ if (viewId === "std-documents") {
         viewId === "std-attendance" &&
         typeof loadStudentAttendance === "function"
     ) {
-        loadStudentAttendance();
+        if (window.PERIOD_ATTENDANCE_ENABLED) window.EduPeriodAttendance.student(document.getElementById("attendanceContainer"));
+        else loadStudentAttendance();
     }
 
     if (
@@ -603,7 +605,8 @@ if (viewId === "std-documents") {
 
 
     if (viewId === "faculty-attendance" || viewId === "faculty-subject-attendance") {
-        initFacultyAttendance(viewId === "faculty-subject-attendance" ? "Subject" : "Overall");
+        if (viewId === "faculty-subject-attendance" && window.PERIOD_ATTENDANCE_ENABLED) window.EduPeriodAttendance.faculty(document.getElementById("periodAttendanceContainer"));
+        else initFacultyAttendance(viewId === "faculty-subject-attendance" ? "Subject" : "Overall");
     }
     if (viewId === "faculty-leave-approval") {
     loadFacultyLeaveApplications();
@@ -2031,6 +2034,9 @@ if (viewId === "faculty-documents") {
     `;
 }
 
+if (viewId === "faculty-subject-attendance" && window.PERIOD_ATTENDANCE_ENABLED) {
+    return '<div class="section-title"><h3>Subject Attendance</h3></div><div id="periodAttendanceContainer"></div>';
+}
 if (viewId === "faculty-attendance" || viewId === "faculty-subject-attendance") {
     return `
         <div class="section-title">

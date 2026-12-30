@@ -26,4 +26,6 @@ class Config:
         f"/{os.getenv('DB_NAME')}"
     )
 
+    # Enable only after verifying the additive period-attendance migration.
+    PERIOD_ATTENDANCE_ENABLED = os.getenv("PERIOD_ATTENDANCE_ENABLED", "0") == "1"
     SQLALCHEMY_TRACK_MODIFICATIONS = False

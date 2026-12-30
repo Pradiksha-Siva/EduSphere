@@ -11,6 +11,7 @@ from config import Config
 from routes.auth import auth
 from routes.accounts import accounts
 from routes.attendance_management import attendance_management
+from routes.period_attendance import period_attendance, student_period_attendance
 from routes.academics import (
     academics, _advisor_classes, _class_filter, teaching_classes, visible_material
 )
@@ -43,6 +44,8 @@ app.register_blueprint(auth)
 app.register_blueprint(accounts)
 app.register_blueprint(academics)
 app.register_blueprint(attendance_management)
+app.register_blueprint(period_attendance)
+app.register_blueprint(student_period_attendance)
 
 @app.errorhandler(413)
 def upload_too_large(error):
@@ -603,6 +606,8 @@ def _save_attendance(subject_mode):
         return jsonify({"error": "A JSON object is required."}), 400
 
     subject_id = data.get("subject_id")
+    if subject_mode and app.config.get("PERIOD_ATTENDANCE_ENABLED"):
+        return jsonify(error="Daily subject attendance is read-only. Use the scheduled period attendance page."), 409
     if subject_mode:
         if type(subject_id) is not int or subject_id <= 0:
             return jsonify({"error": "A valid subject ID is required."}), 400

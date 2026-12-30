@@ -17,3 +17,4 @@ from .class_advisor import ClassAdvisor
 from .student_voice import StudentVoice
 from .leave_approval_visit import LeaveApprovalVisit
 from .academic_plan import AcademicPlanSubject, AcademicPlanSession
+from .period_attendance import AttendanceSession, PeriodAttendance, PeriodAttendanceChange

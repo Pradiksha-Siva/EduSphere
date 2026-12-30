@@ -149,6 +149,8 @@ def save_sheet():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         raise RequestError('JSON object required.')
+    if data.get("subject_id") is not None and current_app.config.get("PERIOD_ATTENDANCE_ENABLED"):
+        raise RequestError("Daily subject attendance is read-only. Use scheduled period attendance.", 409)
     subject, day, key, roster = scope(data)
     students, saved, _, current, _ = read_sheet(roster, subject, day, lock=True)
     updating = request.method == 'PATCH'
@@ -848,7 +850,11 @@ def begin_google_export(kind):
         fields += ('start_date', 'end_date', 'search')
     selection = {k: request.args[k] for k in fields if k in request.args}
     # Validate exact current class/subject authorization before starting OAuth.
-    scope({**selection, 'attendance_date': selection.get('attendance_date', date.today().isoformat())})
+    if kind == 'period_history':
+        from routes.period_exports import authorized_period_report
+        authorized_period_report(selection)
+    else:
+        scope({**selection, 'attendance_date': selection.get('attendance_date', date.today().isoformat())})
     if kind == 'history' and any(k in selection for k in ('start_date', 'end_date', 'search')):
         history_report(selection)  # Validate date range, search, and current roster before OAuth.
     state = secrets.token_urlsafe(32)
@@ -892,7 +898,10 @@ def finish_google_export():
         raise RequestError('Google authorization was cancelled. No workbook was uploaded.')
     client_id, secret, uri = google_settings()
     # Rebuild using the current permissions and data, never trust client-provided workbook bytes.
-    if pending['kind'] == 'history':
+    if pending['kind'] == 'period_history':
+        from routes.period_exports import build_period_workbook, authorized_period_report
+        wb, name = build_period_workbook(authorized_period_report(pending['selection']))
+    elif pending['kind'] == 'history':
         wb, name = build_history_workbook(pending['selection'])
     else:
         wb, name = build_sheet_workbook(pending['selection'])
