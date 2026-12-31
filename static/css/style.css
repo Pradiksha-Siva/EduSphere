@@ -1153,6 +1153,33 @@ body:has(.login-container) {
 }
 
 
+.faculty-timetable-scroll { overflow-x: auto; }
+.dashboard-timetable.faculty-weekly-timetable {
+  table-layout: fixed;
+  min-width: 1080px;
+  border-collapse: collapse;
+}
+.dashboard-timetable.faculty-weekly-timetable :is(td,th) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border, #d6dce5);
+  padding: 12px 9px;
+}
+.dashboard-timetable.faculty-weekly-timetable caption {
+  text-align: left;
+  padding: 10px 2px 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dashboard-timetable.faculty-weekly-timetable td.subject-practice {
+  background: #fff7e6;
+  color: #794817;
+}
+.dashboard-timetable.faculty-weekly-timetable td.semester-project {
+  background: #e3f6ef;
+  color: #155c4b;
+}
+
 .dashboard-timetable {
   width: 100%;
 

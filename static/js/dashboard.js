@@ -2599,6 +2599,7 @@ function academicSubjectBadge(kind) {
 }
 // Academic timetable merged-session display (v1).
 function academicSessionKey(entry) {
+    if(entry.independent) return entry.subject_type==='Project'?'independent-project':null;
     // The imported plan uses G####-P# for periods of one teaching group.
     const match = /^(G\d+)-P\d+$/.exec(String(entry.session_ref || ''));
     if (!match || !entry.subject_type) return null;
@@ -2635,12 +2636,73 @@ function academicPeriodCells(entries, day, periods) {
     }
     return blocks;
 }
+// Independent semester project is a presentation block only. Only show it
+// for the new week plan, after department/year/semester/section filtering.
+function semesterProjectSlots(entries, days) {
+    if (!entries.some(e=>String(e.session_ref||'').startsWith('WK4-'))) return [];
+    const occupied = new Set(entries.map(e=>days.indexOf(e.day_of_week)*6+Number(e.period_number)-1));
+    const subjects=new Map();
+    for(const e of entries) {
+        if(days.indexOf(e.day_of_week)<0 || days.indexOf(e.day_of_week)>4 ||
+           !Number.isInteger(Number(e.period_number)) || e.period_number<1 || e.period_number>6) return [];
+        const times=['09','10','11','13','14','15'];
+        const h=times[e.period_number-1];
+        if(e.start_time!==h+':00'||e.end_time!==(Number(h)+1)+':00') return [];
+        subjects.set(e.subject_id,e.subject_type);
+    }
+    if(occupied.size!==entries.length || entries.length>26 ||
+       [...subjects.values()].filter(t=>t==='Theory').length!==5 ||
+       [...subjects.values()].filter(t=>t==='Lab').length!==3) return [];
+    const free=Array.from({length:30},(_,i)=>29-i).filter(s=>!occupied.has(s));
+    const selected=[];
+    for(const s of free.filter(s=>[0,1,3,4].includes(s%6)&&free.includes(s+1))
+                       .sort((a,b)=>Number(a%6<3)-Number(b%6<3)||b-a)) {
+        if(selected.every(t=>Math.floor(t/6)!==Math.floor(s/6))) selected.push(s,s+1);
+        if(selected.length===4) break;
+    }
+    for(const s of free) {
+        if(selected.length===4) break;
+        if(!selected.includes(s)) selected.push(s);
+    }
+    const study=free.filter(s=>!selected.includes(s));
+    const tasks=new Map();
+    const firstSlot=id=>Math.min(...entries.filter(e=>e.subject_id===id)
+        .map(e=>days.indexOf(e.day_of_week)*6+Number(e.period_number)-1));
+    for(const [id,type] of [...subjects].sort((a,b)=>firstSlot(a[0])-firstSlot(b[0]))) {
+        if(type!=='Theory') continue;
+        const lessons=entries.filter(e=>e.subject_id===id);
+        const used=new Set(lessons.map(e=>days.indexOf(e.day_of_week)));
+        for(let n=lessons.length;n<4;n++) {
+            if(!study.length) return [];
+            study.sort((a,b)=>Number(used.has(Math.floor(a/6)))-Number(used.has(Math.floor(b/6)))||a-b);
+            const slot=study.shift();
+            used.add(Math.floor(slot/6));
+            tasks.set(slot,lessons[0].subject_name);
+        }
+    }
+    if(study.length) return [];
+    return selected.concat([...tasks.keys()]).map(s=>({
+        day_of_week:days[Math.floor(s/6)], period_number:1+s%6,
+        start_time:['09','10','11','13','14','15'][s%6]+':00',
+        end_time:['10','11','12','14','15','16'][s%6]+':00',
+        subject_name:tasks.get(s)||'Semester project',
+        subject_type:tasks.has(s)?'Practice':'Project', independent:true
+    }));
+}
 function renderAcademicTimetable(container, entries, mode) {
     if (!entries.length) { container.textContent = 'No timetable entries found.'; return; }
-    const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    const days = ['Monday','Tuesday','Wednesday','Thursday','Friday'];
+    if(entries.some(e=>e.day_of_week==='Saturday')) days.push('Saturday');
+    const projects=mode==='faculty' ? [] : semesterProjectSlots(entries,days);
+    entries=entries.concat(projects);
     const periods = [...new Set(entries.map(e=>Number(e.period_number)))].filter(n=>Number.isInteger(n)&&n>0).sort((a,b)=>a-b);
     const table = document.createElement('table');
     table.className = 'dashboard-timetable faculty-weekly-timetable';
+    if(projects.length) {
+        const caption=table.createCaption();
+        caption.textContent=(entries.length-projects.length)+' taught periods · 4 independent project periods'+
+            (projects.length>4?' · '+(projects.length-4)+' practice periods':'')+' · Saturday off';
+    }
     const head = table.createTHead().insertRow();
     function heading(row, value) { const el=document.createElement('th'); el.textContent=value; row.appendChild(el); return el; }
     heading(head, 'Day / Period');
@@ -2670,6 +2732,13 @@ function renderAcademicTimetable(container, entries, mode) {
             block.items.forEach((e,i)=>{
                 if(i)cell.appendChild(document.createElement('hr'));
                 line(cell,'strong',e.subject_name||'Class');
+                if(block.span>1) line(cell,'small','P'+block.period+'–P'+(block.period+block.span-1));
+                if(e.independent) {
+                    const project=e.subject_type==='Project';
+                    cell.classList.add(project?'semester-project':'subject-practice');
+                    line(cell,'small',project?'Independent · no attendance':'Independent practice · no attendance');
+                    return;
+                }
                 const kindBadge=academicSubjectBadge(e.subject_type);
                 if(kindBadge)cell.appendChild(kindBadge);
                 if(e.combined)line(cell,'small','Combined lecture');
